@@ -66,7 +66,7 @@ Sources: [README](https://github.com/zoharbabin/due-diligence-agents), [model-pr
 | Data governance | Document text may be sent to the configured model provider | Allowed providers per customer, data-region review, retention/training policies, opt-in, classification/redaction |
 | Workflow features | Generates diligence signals/reports | Room Q&A, request tracking, materials approval/publication, investor progress as separate product capabilities |
 
-**Core principle:** Report generation does not make document access secure. Analysis workers may receive only an authorized document snapshot, and access to analysis results must be checked server-side just like access to source documents.
+**Core principle:** Report generation does not make document access secure. Analysis workers may receive only an authorized document snapshot. Treat findings, summaries, quotes, and exported reports as sensitive derived data. On every result read, re-check the current user's document-level ACL and publication state. If source access is revoked or changed, block derived quotes or apply an explicitly approved immutable-release snapshot policy.
 
 ---
 
@@ -322,3 +322,9 @@ investmatch/
 - [Project configuration and optional dependencies](https://raw.githubusercontent.com/zoharbabin/due-diligence-agents/main/pyproject.toml)
 
 **Disclaimer:** This is a product/technical planning draft, not legal advice, a security certification, or a performance guarantee. The repository's main branch changes, and public documentation does not replace independent verification of a deployed version.
+
+---
+
+## Implementation Baseline Addendum — Provisional Stack
+
+As agreed on 10 November 2026, `VDR-Dev` will provisionally use a monorepo with a **Next.js/TypeScript web UI, a FastAPI VDR API, and a separate Python analysis worker**. PostgreSQL and private S3-compatible storage are provisional; identity provider, cloud, queue, OCR, and model provider remain undecided. FastAPI is the single authoritative authorization boundary; the analysis worker receives only job-scoped approved document versions. Revisit this baseline if/when the actual InvestMatch repository becomes available. See `docs/decisions/ADR-0002-stack-baseline.md` and `docs/architecture/proposed-repository-tree.md`.
