@@ -1,3 +1,3 @@
-# integration
+# Integration tests
 
-End-to-end tests across API, database, private storage, and workers using synthetic data.
+Exercise the web/API contract, PostgreSQL, private storage, queue, and worker boundaries using synthetic data. Verify that report reads and citation links re-check current source-document permissions.

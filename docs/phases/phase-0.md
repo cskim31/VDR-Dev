@@ -1,25 +1,31 @@
-# Phase 0 — Baseline verification and design approval
+# Phase 0 — Assumption-based baseline and future integration discovery
 
-**Implementation status: NOT STARTED.** This phase is read-only until findings and design decisions are approved.
+**Status:** Greenfield assumptions documented; actual InvestMatch integration discovery is blocked because its application repository is not connected. No production code or migration has been created.
 
-## Tasks
+## Phase 0A — Proceed now on the provisional VDR-Dev baseline
 
-- [ ] Identify the actual InvestMatch repository, stack, authentication, organization/project model, database, storage, deployment, and test commands.
-- [ ] Trace pitch-deck upload, storage, matching-investor delivery, view/download, expiry/revocation, and server-side authorization end-to-end.
-- [ ] Label each behavior verified / partial / not implemented / unknown with file paths and test evidence.
-- [ ] Define user roles, tenant boundaries, document classification, retention/deletion, investor MFA, and first pilot group.
-- [ ] Create a permission matrix and STRIDE-style threat model; plan cross-tenant/IDOR tests.
-- [ ] Decide AI opt-in rules, allowed providers/regions, document transmission/retention policy, Korean OCR evaluation, human review, and cost limits.
-- [ ] Pin the reference repository version/commit for technical comparison; do not copy code in this phase.
+- [x] Record the selected provisional split: Next.js/TypeScript web, FastAPI VDR API, separate Python analysis worker.
+- [x] Keep VDR authorization and optional analysis as separate trust boundaries.
+- [x] Set PostgreSQL and private S3-compatible storage as provisional interface choices; queue/provider and identity strategy remain open.
+- [ ] Product owner confirms the first pilot audience, roles, MFA expectations, document classification, and retention policy.
+- [ ] Approve a permission matrix and STRIDE-style threat model; define IDOR/cross-tenant release gates.
+- [ ] Decide opt-in AI rules, allowed providers/regions, transmission/retention policy, Korean OCR evaluation, human review, and cost limits.
+- [ ] Pin the reference OSS commit/version for technical comparison; do not copy its code.
+
+## Phase 0B — Defer until actual InvestMatch source/runtime is available
+
+- [ ] Identify actual app repository, stack, authentication, organization/project model, database, storage, deployment, and test commands.
+- [ ] Trace pitch-deck upload, storage, matched-investor sharing, view/download, expiry/revocation, and server-side authorization end-to-end.
+- [ ] Classify each behavior verified / partial / not implemented / unknown with file paths and test evidence.
+- [ ] Map the provisional VDR API/identity boundary to the real InvestMatch platform; revise ADR-0002 if required.
 
 ## Deliverables
 
-- Baseline architecture report with evidence
-- Existing pitch-deck status matrix
-- Approved data flow and permission model
-- Threat model and release gates
-- Open decisions and proposed implementation plan
+- Assumption register and provisional architecture
+- Permission matrix and threat model
+- AI/data-flow policy and release gates
+- Future integration checklist and open decisions
 
 ## Exit criteria
 
-No new application code or migrations are created. Product owner approves the findings and implementation boundary before Phase 1 begins.
+Phase 0A approval may authorize stack-specific code scaffolding. It does not authorize production deployment or claim compatibility with InvestMatch. Phase 0B must be completed before integration with real users, data, authentication, or production systems.

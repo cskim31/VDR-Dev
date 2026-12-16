@@ -1,3 +1,3 @@
-# security
+# Security tests
 
-Abuse cases: direct URLs, upload attacks, prompt injection, logs, rate limits, and recovery.
+Track abuse cases for IDOR, upload validation, malware/preview failure, direct URLs, prompt injection, worker filesystem/network boundaries, secrets/logging, rate limits, and recovery.
