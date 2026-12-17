@@ -1,0 +1,88 @@
+diff --git a/docs/decisions/ADR-0005-identity-session-proposal.md b/docs/decisions/ADR-0005-identity-session-proposal.md
+index 980301e..093f9b4 100644
+--- a/docs/decisions/ADR-0005-identity-session-proposal.md
++++ b/docs/decisions/ADR-0005-identity-session-proposal.md
+@@ -1,46 +1,55 @@
+-# ADR-0005: Identity, MFA, and web-session proposal
++# ADR-0005: Provider-neutral identity, MFA, and web-session proposal
+ 
+-- **Status:** Provisional design baseline accepted by the product owner; vendor selection and production integration remain pending platform/security review
+-- **Date:** 2026-11-10
+-- **Scope:** Decision proposal only. No identity provider, production session, authentication route, or protected data flow is implemented or approved by this document.
++- **Status:** Updated provisional baseline; the product owner prefers a no-license-cost, self-hostable OIDC deployment for on-premises use. No provider has been selected or approved for production.
++- **Date:** 2026-11-10 (updated after the on-premises / zero-license-cost preference)
++- **Scope:** Architecture decision only. No identity provider, production session, authentication route, or protected data flow is implemented or approved by this document.
+ 
+ ## Context
+ 
+-ADR-0004 makes MFA mandatory for every VDR member and assigns FastAPI the authoritative authorization role. The repository currently contains only health endpoints plus framework-independent policy primitives. The InvestMatch production repository, identity provider, deployment topology, and hosting constraints have not been inspected. A concrete vendor or production integration would therefore be premature.
++ADR-0004 makes MFA mandatory for every VDR member and assigns FastAPI the authoritative authorization role. The repository currently contains health endpoints plus framework-independent policy primitives. The InvestMatch production repository, identity provider, deployment topology, and hosting constraints have not been inspected. A concrete provider integration would therefore be premature.
++
++The product owner requires the VDR to operate on-premises without a required paid managed-identity subscription. The identity component must also be replaceable later without changing VDR membership, authorization, or audit semantics.
+ 
+ ## Accepted provisional direction
+ 
+-The product owner selected the managed-OIDC and same-origin BFF/session direction as the provisional design baseline. This is not approval to implement production authentication or protected routes. Vendor choice, platform compatibility, exact session controls, and security/legal review remain open.
++1. **Use OIDC with Authorization Code flow and PKCE.** Keep provider credentials and token exchange server-side. Do not put long-lived access or refresh tokens in browser local storage.
++2. **Prefer a self-hosted, no-license-cost OIDC provider for the initial deployment.** Keycloak is a candidate for evaluation, not a final provider selection. Existing platform identity may be inspected as an option, but the VDR must not depend on platform APIs at runtime. Do not introduce a paid managed IdP as a prerequisite.
++3. **Keep the provider replaceable behind a provider-neutral identity boundary.** The VDR authorization domain consumes a normalized internal principal and trusted MFA assurance result, not provider-specific token fields or SDK types. OIDC issuer, client, and claim mappings belong in configuration/adapter code rather than VDR policy logic.
++4. **Use a stable internal user identifier.** Store the external identity link as the pair `(issuer, subject)` and map it to an internal immutable user ID. Do not use email address as the authorization or account-linking key. Memberships, approvals, and audit events reference the internal ID so a provider change does not rewrite VDR history.
++5. **Prefer a same-origin Next.js backend-for-frontend (BFF) session.** Give the browser only an opaque, host-only session cookie marked `Secure`, `HttpOnly`, and `SameSite=Lax`; keep session state server-side. Provisional pilot targets remain a **15-minute idle timeout** and **8-hour absolute session lifetime**. Require re-authentication for security-sensitive administrative changes. Session-store technology, rotation details, exact triggers, and final timeout approval remain subject to platform and security review.
++6. **Protect cookie-authenticated state changes against CSRF.** Use an anti-CSRF mechanism plus Origin/Referer validation as appropriate; do not treat `SameSite` alone as the complete control. Validate OIDC callback `state`, `nonce`, and PKCE.
++7. **Keep FastAPI as the authorization authority.** It must resolve the principal, room membership, role, MFA status, current ACL, and requested action from trusted server-side state on every protected request. Never accept browser-supplied user IDs, role names, organization IDs, or MFA assertions as authority. Secure the BFF-to-API identity assertion for the actual network topology.
++8. **Require MFA for every VDR role.** Prefer TOTP or WebAuthn/passkeys to avoid per-message SMS charges. Normalize a documented provider assurance signal server-side; do not assume a generic `amr` value or ID-token field has equivalent meaning across providers.
++9. **Fail closed for recovery and provider outages.** Use the chosen provider's documented strong account/MFA recovery process; do not add an app-side helpdesk MFA bypass. Audit recovery and factor re-enrollment events. Deactivation, session revocation, provider outage, invalid assurance claims, and unavailable membership/ACL lookups must never silently downgrade access.
+ 
+-1. **Use managed OpenID Connect (OIDC), not a bespoke password store.** Select the provider only after checking the actual InvestMatch platform, account lifecycle, tenant model, MFA assurance signals, recovery requirements, regional/privacy constraints, and commercial terms.
+-2. **Use OIDC Authorization Code flow with PKCE.** Keep provider credentials and token exchange on the server side where the chosen topology permits. Do not put long-lived access or refresh tokens in browser local storage.
+-3. **Prefer a same-origin Next.js backend-for-frontend (BFF) session.** Give the browser only an opaque, host-only session cookie marked `Secure`, `HttpOnly`, and `SameSite=Lax`; keep session state server-side. The product owner selected provisional pilot targets of a **15-minute idle timeout** and **8-hour absolute session lifetime**. Require re-authentication for security-sensitive administrative changes. Session-store technology, rotation details, exact triggers, and final timeout approval remain subject to platform and security review.
+-4. **Protect cookie-authenticated state changes against CSRF.** Use an anti-CSRF mechanism plus Origin/Referer validation as appropriate; do not treat `SameSite` alone as the complete control. OIDC callback protections (`state`, `nonce`, and PKCE) must be validated.
+-5. **Keep FastAPI as the authorization authority.** It must resolve the principal, room membership, role, MFA status, current ACL, and requested action from trusted server-side state on every protected request. Never accept browser-supplied user IDs, role names, organization IDs, or “MFA verified” booleans as authority. Define and secure the BFF-to-API identity assertion after the actual network topology is known.
+-6. **Require MFA for every VDR role.** Enforce this through the chosen identity provider and have the backend validate a provider-documented, trustworthy assurance signal. Normalize that signal server-side; do not assume that a generic `amr` value or an ID-token field has the same meaning across providers.
+-7. **Fail closed for recovery and provider outages.** Use the chosen identity provider's documented strong account/MFA recovery process; do not add an app-side helpdesk MFA bypass. Audit recovery and factor re-enrollment events. If recovery cannot establish the required assurance, keep VDR access blocked until an approved recovery path succeeds. Deactivation, session revocation, provider outage, invalid assurance claims, and unavailable membership/ACL lookups must never silently downgrade access. There is no support-staff bypass in the current policy.
++## Provider-change requirements
+ 
+-## Alternatives considered
++- Keep provider-specific discovery, claim interpretation, login/callback handling, and logout behind a replaceable adapter boundary.
++- Preserve internal user IDs, room memberships, approval history, and audit actor references when changing providers.
++- Link a replacement provider identity only through an explicit, verified migration or account-linking flow. Never auto-link accounts solely because email addresses match.
++- Invalidate all active sessions and provider-derived assertions during a provider migration; require users to authenticate again and verify MFA before restoring access.
++- Test login, MFA assurance mapping, logout/revocation, recovery, and deactivation against the replacement provider before cutover. Maintain a rollback plan that does not weaken MFA or authorization.
+ 
+-- **Build and store application passwords:** not recommended for this stage because it adds password storage, reset, MFA, abuse prevention, breach response, and account-recovery responsibilities before the platform context is known.
+-- **Give the browser bearer tokens and let it call FastAPI directly:** not recommended as the default because token theft and browser storage/XSS risks become harder to contain. Reconsider only if the existing platform topology requires it and a threat review approves the design.
+-- **Select a specific identity vendor now:** deferred. No actual InvestMatch identity integration or deployment constraints have been verified.
++## Cost and operational note
+ 
+-## Product-owner decisions still required
++A self-hosted OIDC provider and the OIDC/BFF patterns can avoid a mandatory identity-provider subscription or per-user license. This does **not** mean zero total cost: server resources, updates, backups, monitoring, security operations, and implementation effort remain. Avoid SMS-based MFA if zero per-message charges are required. Email delivery for invitations or recovery is a separate operational choice and is not implied by OIDC.
++
++## Alternatives considered
+ 
+-- Confirm the selected direction against the actual platform and deployment topology before implementation; no provider has been selected.
+-- The product owner selected provisional pilot targets of 15 minutes idle / 8 hours absolute, with re-authentication for security-sensitive administrative changes. Security review must validate the final values and precise trigger list before implementation.
+-- The product owner prefers recovery through the managed identity provider only, with no app-side MFA bypass and auditable recovery/re-enrollment. Verify that the chosen provider's recovery process meets the required identity-assurance standard before selection.
+-- Which identity provider, data region, and contractual/privacy conditions are acceptable after the actual platform and legal requirements are reviewed?
++- **Managed OIDC provider:** technically viable, but not the preferred baseline because it may create a recurring subscription and external runtime dependency.
++- **Build and store application passwords:** not recommended; it adds password storage, reset, MFA, abuse prevention, breach response, and recovery responsibilities.
++- **Give the browser bearer tokens and let it call FastAPI directly:** not recommended as the default because token theft and browser storage/XSS risks become harder to contain.
++- **Select Keycloak immediately:** deferred until the actual platform/deployment, account lifecycle, supported assurance claims, recovery behavior, upgrade path, and resource requirements are checked. Keycloak remains an evaluation candidate, not an approved dependency.
+ 
+-## Required verification before implementation
++## Decisions and verification still required
+ 
+-- Document the browser, Next.js server, FastAPI, identity provider, and data-store trust boundaries for the real deployment target.
+-- Verify supported MFA assurance claims, logout/revocation behavior, recovery controls, account deactivation, and provider outage handling.
+-- Validate the provisional 15-minute idle / 8-hour absolute session targets and precise re-authentication triggers with the security reviewer before implementation.
++- Inspect the actual on-premises deployment and existing identity/account lifecycle before selecting a provider.
++- Verify the candidate provider's MFA assurance claims, recovery controls, logout/revocation behavior, account deactivation, outage behavior, data persistence, backup/restore, and resource requirements.
++- Confirm the provisional 15-minute idle / 8-hour absolute session targets and precise re-authentication triggers with the security reviewer.
++- Define the server-side session store, key rotation, BFF-to-API assertion, provider migration runbook, and cookie/CSRF controls.
+ - Test missing/invalid/expired/revoked session, failed MFA, CSRF, cross-room membership, user deactivation, and revocation propagation using synthetic accounts.
+-- Confirm that every route and data-access path invokes the authoritative FastAPI policy and cannot trust client-selected scope.
++- Do not add protected data routes or claim production authentication is implemented until the provider and deployment boundary have been selected and the security gates have passed.
+ 
+ ## Consequences and gate
+ 
+-This proposal does not authorize production authentication or protected routes. Until the open decisions and verification above are approved, continue only with design artifacts, threat models, and synthetic-data tests. Provider selection, deployment design, legal/privacy review, and production readiness remain separate gates.
++This ADR records a provider-neutral, self-hosted preference; it does not authorize production authentication or protected routes. Until provider selection and the verification above are approved, continue only with non-sensitive scaffolding and synthetic-data tests. No paid managed IdP is required by this design, and provider replacement must not alter VDR authorization policy or audit history.
