@@ -1,6 +1,6 @@
 # Phase 0 — Assumption-based baseline and future integration discovery
 
-**Status:** Greenfield assumptions documented; actual InvestMatch integration discovery is blocked because its application repository is not connected. No production code or migration has been created.
+**Status:** Provisional stack assumptions documented; an initial non-sensitive health-only web/API skeleton now exists. Actual InvestMatch integration discovery is blocked because its application repository is not connected. No VDR production route, authentication, migration, storage integration, or deployment has been created.
 
 ## Phase 0A — Proceed now on the provisional VDR-Dev baseline
 
