@@ -1,13 +1,19 @@
-# Phase 0A / Initial executable skeleton
+# Phase 0A / Initial executable skeleton and security design
 
-**Status:** Initial skeleton implemented and locally smoke-tested. Assumptions remain provisional; this does not complete the security/product approvals required for VDR feature development.
+**Status:** Health-only web/API skeleton is implemented and locally smoke-tested. Bilingual permission matrices and STRIDE threat models are drafted. Product owner confirmed initial pilot audience, all-member MFA, disabled-by-default downloads, and live ACL enforcement for derived reports. Identity/session, retention, NDA and AI data policy remain open; no protected VDR capability is implemented.
 
-## Included
+## Implemented executable scope
 
 - Next.js 15.5.31 + TypeScript landing page and same-origin `/api/health` proxy.
 - FastAPI `/health` endpoint and generated OpenAPI schema.
 - API tests for health and the current health-only OpenAPI surface.
 - No authentication, VDR endpoints, database, file upload/storage, migrations, queue, or analysis-worker implementation.
+
+## Security design artifacts (proposed, not code)
+
+- `docs/security/permission-model-ko.md` and `permission-model-en.md` — room roles, capability matrix, deny-by-default rules, request-time checks, and derived-report access.
+- `docs/security/threat-model-ko.md` and `threat-model-en.md` — assets, trust boundaries, STRIDE scenarios, controls, tests, and pilot blockers.
+- `docs/decisions/ADR-0004-permission-semantics.md` — concise proposed authorization and source-derived data decisions.
 
 ## Security boundary
 
@@ -50,4 +56,14 @@ Open forwarded port 3000. For Codespaces, the Next.js server-side proxy reaches 
 - `npm audit`: **0 vulnerabilities** at the locked dependency versions in `apps/web/package-lock.json`.
 - Local HTTP smoke test: web page `200`; same-origin `/api/health` proxy `200` with API status.
 
-These are local scaffold tests only, not a security review or deployment validation. Phase 0A still requires product owner decisions on pilot users, roles, permission matrix, threat model, AI/data policy, and deployment constraints.
+These are local scaffold tests only, not a security review or deployment validation.
+
+## Remaining product-owner/legal/technical decisions before protected routes
+
+1. Identity provider and session/token/CSRF strategy.
+2. Invitation expiry and post-close retention/deletion periods.
+3. NDA wording/versioning and legal review.
+4. AI provider/data region, external transmission/retention/training, consent, human review, and cost limits.
+5. Malware scanning, file conversion sandbox, storage/KMS, and deployment constraints.
+
+Until these are confirmed, proceed only with additional non-sensitive scaffolding and tests; do not add production auth, protected document routes, data migrations, or confidential-data workflows.
