@@ -1,0 +1,244 @@
+diff --git a/VDR-Dev-ADR-0007-download-governance.patch b/VDR-Dev-ADR-0007-download-governance.patch
+deleted file mode 100644
+index 0d6d030..0000000
+--- a/VDR-Dev-ADR-0007-download-governance.patch
++++ /dev/null
+@@ -1,91 +0,0 @@
+-diff --git a/docs/README.md b/docs/README.md
+-index 4930261..a5dfc54 100644
+---- a/docs/README.md
+-+++ b/docs/README.md
+-@@ -16,3 +16,4 @@ This repository is a greenfield scaffold. Documentation and module folders do no
+- 3. `security/README.md` — permission model and threat-model drafts; not a production security guarantee.
+- 4. `architecture/proposed-repository-tree.md` — service and trust boundaries.
+- 5. `decisions/ADR-0002-stack-baseline.md` — provisional technology baseline.
+-+6. `decisions/ADR-0007-controlled-download-and-deal-end.md` — VDR-only download, IC-pack, revocation, and post-deal handling policy; legal and implementation review remain pending.
+-diff --git a/docs/decisions/ADR-0007-controlled-download-and-deal-end.md b/docs/decisions/ADR-0007-controlled-download-and-deal-end.md
+-new file mode 100644
+-index 0000000..b1709f4
+---- /dev/null
+-+++ b/docs/decisions/ADR-0007-controlled-download-and-deal-end.md
+-@@ -0,0 +1,76 @@
+-+# ADR-0007: Controlled downloads and deal-end handling
+-+
+-+- **Status:** Product-policy direction accepted; legal, platform, storage, and implementation review pending
+-+- **Date:** 2026-11-10
+-+- **Scope:** VDR only. This ADR does not specify or implement integrations with non-VDR application services, AI systems, or private application APIs.
+-+
+-+## Context
+-+
+-+The VDR must support investor internal-committee (IC) reporting while limiting distribution of confidential source documents. Investors may need approved reporting material before a term sheet is signed; making signed-term-sheet status a universal download prerequisite could obstruct legitimate diligence. At the same time, once a file is downloaded, the VDR cannot reliably recall or erase copies on recipient devices.
+-+
+-+The current repository remains a greenfield scaffold. This ADR records product policy only; it does not assert that download, viewer, identity, storage, approval, revocation, or deletion controls are implemented.
+-+
+-+## Accepted product-policy direction
+-+
+-+### 1. Keep the VDR authorization gate
+-+
+-+Before any protected preview, report read, or download, the server must resolve and check current trusted state, including active account, MFA, accepted/non-revoked/non-expired room membership, room and folder scope, document/version publication status, and NDA acceptance where required. Client-provided role, organization, room, or document claims are not authoritative.
+-+
+-+### 2. Separate IC reporting material from source documents
+-+
+-+- Investors may request a company-curated IC/reporting pack before a term sheet is signed when they have valid room access and have satisfied applicable NDA and membership conditions. A signed term sheet is not a universal prerequisite for requesting such a pack.
+-+- The company approves the contents and intended recipients before the pack is downloadable. Include only information needed for the stated investment-review purpose; redact or omit unnecessary sensitive source details.
+-+- An IC pack is sensitive derived data, not a lower-sensitivity copy by default. Preserve source/version provenance and apply current source ACL/publication checks to every online read and before generating or issuing a download.
+-+- Downloading a report pack does not confer access to its underlying source documents or widen any VDR permissions.
+-+
+-+### 3. Default-deny original downloads
+-+
+-+- Original source files remain preview-only by default for investor reviewers.
+-+- A download exception is explicit and scoped to an approved document/version and recipient or recipient group; room-wide or bulk permission is not implied.
+-+- The request records the stated purpose and requested scope. A company-authorized approver reviews the request and contents before allowing delivery. The exact approver role and delegation boundary must be finalized before implementation.
+-+- For reports and original files, use visible recipient/date watermarking where technically suitable, short-lived scoped delivery capabilities, and server-side audit records. Do not use covert tracking. A watermark is a deterrent/provenance aid, not copy prevention.
+-+- A protected viewer may disable ordinary download/print controls. Any operating-system screenshot blocking is defense-in-depth only, must be evaluated for supported clients and accessibility, and must not be represented as a universal guarantee. Camera capture remains possible.
+-+
+-+### 4. Use clear approval assurance levels
+-+
+-+- All VDR members continue to require MFA.
+-+- Use the user-facing labels **Standard approval** and **Enhanced approval**, not terminology that implies Google-style two-step sign-in is a second human approver.
+-+- Enhanced approval requires fresh authentication or equivalent step-up verification, a clear review of the target and effect, and an auditable decision. A company may add an independent human approver for selected actions. Authentication by one person is not equivalent to approval by two distinct people.
+-+- The action-to-level matrix, supported re-authentication method, optional second-approver policy, and applicable company settings remain to be specified.
+-+
+-+### 5. Revoke a failed investor relationship narrowly
+-+
+-+- When negotiations with an investor firm end, the company may immediately revoke that firm's reviewer memberships in the relevant room. Do not disable the firm's account globally or revoke other investor firms' memberships unless separately instructed.
+-+- Revocation must deny subsequent VDR requests for documents, Q&A, and source-derived findings for that room; invalidate or stop issuing associated download capabilities; and be recorded as an auditable membership event.
+-+- Re-check current membership and source ACL on every protected request. Do not rely only on a long-lived session claim or cached derived result.
+-+- Preserve company-owned source records and server-side audit history according to the approved retention policy. Revocation does not mean room-wide closure or automatic destruction of the company's source documents.
+-+
+-+### 6. Make post-termination handling contractual, not a false technical promise
+-+
+-+- Download authorization must be conditioned on an appropriately reviewed agreement limiting use to the approved investment-review purpose, restricting onward disclosure to authorized recipients, and requiring use to stop when the deal ends.
+-+- The agreement should require return or destruction of controlled copies and relevant derivatives, plus an authorized recipient's written completion confirmation, within a contractually defined period. The period and attestation method are not yet selected.
+-+- Define narrow exceptions for legal/regulatory retention and immutable backup media. Retained copies must be access-restricted, not used or disclosed for another purpose, and deleted when the retention obligation or backup cycle ends, subject to legal review.
+-+- Do not add a punitive or fixed-penalty term by default. Any remedies, damages, indemnities, injunction language, or retention obligations require jurisdiction- and contract-specific legal review.
+-+- A VDR cannot technically verify deletion from unmanaged recipient devices or recall a file already downloaded. The system must not claim otherwise.
+-+
+-+## Consequences
+-+
+-+- Model IC packs separately from immutable source-document versions and retain provenance for included information.
+-+- A download approval record should be scoped to the room, requesting organization, named recipient(s) or group, object/version set, purpose, decision maker, terms version, and expiry. Avoid logging document contents, secrets, or raw delivery tokens.
+-+- Online reads and delivery issuance require live authorization. Any delivery link must be private, narrowly scoped, short-lived, and revocable where the chosen storage mechanism permits.
+-+- Deal-end revocation must be per investor firm and room, not a broad room/account shutdown. Already delivered copies remain outside technical revocation.
+-+- Legal wording, retention exceptions, and investor communications require review before confidential-data workflows are enabled.
+-+
+-+## Open items before implementation
+-+
+-+1. Define which company role may approve IC packs and original-download exceptions, and whether delegation is permitted.
+-+2. Specify request, approval, recipient-acknowledgment, link lifetime, re-download, and bulk-download behavior.
+-+3. Set the contractual destruction/return window and written attestation format; review legal/regulatory backup-retention exceptions.
+-+4. Define the source/version model and how IC-pack sections inherit source ACL and revocation.
+-+5. Evaluate viewer screenshot/print protections, accessibility, browser/device compatibility, and residual capture risk.
+-+6. Define the technical revocation and delivery-capability invalidation mechanism and propagation target.
+-+7. Finalize the Standard/Enhanced action matrix and optional distinct-person approval settings.
+-+
+-+## Implementation gate
+-+
+-+No protected download, IC-pack, external viewer, approval, or confidential-document route is authorized by this ADR alone. Before implementation, complete the open items, threat-model the delivery path, review terms with counsel, and test with synthetic accounts and documents. This ADR makes no production-readiness or legal-enforceability claim.
+diff --git a/VDR-Dev-ADR-0007-revocation-hardening.patch b/VDR-Dev-ADR-0007-revocation-hardening.patch
+deleted file mode 100644
+index ac348ac..0000000
+--- a/VDR-Dev-ADR-0007-revocation-hardening.patch
++++ /dev/null
+@@ -1,40 +0,0 @@
+-diff --git a/docs/decisions/ADR-0007-controlled-download-and-deal-end.md b/docs/decisions/ADR-0007-controlled-download-and-deal-end.md
+-index b1709f4..4421600 100644
+---- a/docs/decisions/ADR-0007-controlled-download-and-deal-end.md
+-+++ b/docs/decisions/ADR-0007-controlled-download-and-deal-end.md
+-@@ -28,7 +28,7 @@ Before any protected preview, report read, or download, the server must resolve
+- - Original source files remain preview-only by default for investor reviewers.
+- - A download exception is explicit and scoped to an approved document/version and recipient or recipient group; room-wide or bulk permission is not implied.
+- - The request records the stated purpose and requested scope. A company-authorized approver reviews the request and contents before allowing delivery. The exact approver role and delegation boundary must be finalized before implementation.
+--- For reports and original files, use visible recipient/date watermarking where technically suitable, short-lived scoped delivery capabilities, and server-side audit records. Do not use covert tracking. A watermark is a deterrent/provenance aid, not copy prevention.
+-+- For reports and original files, use visible recipient/date watermarking where technically suitable, short-lived scoped delivery capabilities, and server-side audit records. Every redemption of a not-yet-used delivery capability must re-check current membership and source ACL and fail closed if that check is unavailable. A direct object-storage URL that can be redeemed without this live check is prohibited unless revocation upon membership/source-ACL change is enforced and tested. Use an authorization-enforcing delivery gateway/streaming path when storage cannot provide that guarantee. Do not use covert tracking. A watermark is a deterrent/provenance aid, not copy prevention.
+- - A protected viewer may disable ordinary download/print controls. Any operating-system screenshot blocking is defense-in-depth only, must be evaluated for supported clients and accessibility, and must not be represented as a universal guarantee. Camera capture remains possible.
+- 
+- ### 4. Use clear approval assurance levels
+-@@ -41,7 +41,7 @@ Before any protected preview, report read, or download, the server must resolve
+- ### 5. Revoke a failed investor relationship narrowly
+- 
+- - When negotiations with an investor firm end, the company may immediately revoke that firm's reviewer memberships in the relevant room. Do not disable the firm's account globally or revoke other investor firms' memberships unless separately instructed.
+--- Revocation must deny subsequent VDR requests for documents, Q&A, and source-derived findings for that room; invalidate or stop issuing associated download capabilities; and be recorded as an auditable membership event.
+-+- Revocation must deny subsequent VDR requests for documents, Q&A, and source-derived findings for that room; make all outstanding, not-yet-redeemed download capabilities unusable; and be recorded as an auditable membership event. A previously issued bearer link must not continue delivering a file after membership or source-ACL revocation. Files already delivered remain outside server-side recall; stopping an in-progress transfer depends on the delivery design.
+- - Re-check current membership and source ACL on every protected request. Do not rely only on a long-lived session claim or cached derived result.
+- - Preserve company-owned source records and server-side audit history according to the approved retention policy. Revocation does not mean room-wide closure or automatic destruction of the company's source documents.
+- 
+-@@ -57,7 +57,7 @@ Before any protected preview, report read, or download, the server must resolve
+- 
+- - Model IC packs separately from immutable source-document versions and retain provenance for included information.
+- - A download approval record should be scoped to the room, requesting organization, named recipient(s) or group, object/version set, purpose, decision maker, terms version, and expiry. Avoid logging document contents, secrets, or raw delivery tokens.
+--- Online reads and delivery issuance require live authorization. Any delivery link must be private, narrowly scoped, short-lived, and revocable where the chosen storage mechanism permits.
+-+- Online reads, delivery issuance, and every delivery-capability redemption require live authorization. Any delivery link must be private, narrowly scoped, and short-lived; it must not bypass authorization at redemption. If storage cannot revoke outstanding direct URLs after authorization changes, use an authorization-checking delivery gateway rather than expose those URLs.
+- - Deal-end revocation must be per investor firm and room, not a broad room/account shutdown. Already delivered copies remain outside technical revocation.
+- - Legal wording, retention exceptions, and investor communications require review before confidential-data workflows are enabled.
+- 
+-@@ -68,7 +68,7 @@ Before any protected preview, report read, or download, the server must resolve
+- 3. Set the contractual destruction/return window and written attestation format; review legal/regulatory backup-retention exceptions.
+- 4. Define the source/version model and how IC-pack sections inherit source ACL and revocation.
+- 5. Evaluate viewer screenshot/print protections, accessibility, browser/device compatibility, and residual capture risk.
+--6. Define the technical revocation and delivery-capability invalidation mechanism and propagation target.
+-+6. Define the delivery gateway/storage integration, revocation propagation target, in-progress transfer behavior, and fail-closed response when live authorization cannot be checked.
+- 7. Finalize the Standard/Enhanced action matrix and optional distinct-person approval settings.
+- 
+- ## Implementation gate
+diff --git a/VDR-Dev-ADR-0008-evolution-principle.patch b/VDR-Dev-ADR-0008-evolution-principle.patch
+deleted file mode 100644
+index d8e3f40..0000000
+--- a/VDR-Dev-ADR-0008-evolution-principle.patch
++++ /dev/null
+@@ -1,19 +0,0 @@
+-diff --git a/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md b/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
+-index 80e0558..4c08c39 100644
+---- a/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
+-+++ b/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
+-@@ -34,6 +34,14 @@ The VDR scope includes its own room and membership policy, document/version life
+- 
+- Before packaging for a real host, confirm the target operating system/runtime, network boundaries, reverse proxy/TLS, identity path, database, private object storage, key management, backups, preview isolation, malware scanning, logging, monitoring, and update/rollback process. These choices remain provisional until reviewed against the actual environment.
+- 
+-+### 5. Preserve an evolvable and hardenable design
+-+
+-+- Keep deployment and integration choices replaceable through explicit, versioned interfaces; do not bake the current single-server development profile, a specific provider, or an unverified private-API detail into VDR policy.
+-+- Design the development deployment so it can later move to stronger host, network, and storage isolation without changing the meaning of room membership or document ACLs.
+-+- Version configuration and data schemas; provide reviewed migrations, recovery, and rollback procedures before storing confidential data.
+-+- Preserve security invariants as the system evolves: deny-by-default authorization, live ACL/revocation checks, fail-closed delivery, least privilege, and auditable changes. Improvements may strengthen these controls; weakening them requires an explicit product-owner decision, threat review, and tests.
+-+- Future extensibility is not a reason to defer the minimum controls required for the current deployment stage.
+-+
+- ## Consequences
+- 
+- - VDR policy and tests can advance without access to the private application source or large runtime/cache directories.
+diff --git a/VDR-Dev-ADR-0008-onprem-vdr-boundary.patch b/VDR-Dev-ADR-0008-onprem-vdr-boundary.patch
+deleted file mode 100644
+index a8410d6..0000000
+--- a/VDR-Dev-ADR-0008-onprem-vdr-boundary.patch
++++ /dev/null
+@@ -1,70 +0,0 @@
+-diff --git a/docs/README.md b/docs/README.md
+-index a5dfc54..9ec01b1 100644
+---- a/docs/README.md
+-+++ b/docs/README.md
+-@@ -17,3 +17,4 @@ This repository is a greenfield scaffold. Documentation and module folders do no
+- 4. `architecture/proposed-repository-tree.md` — service and trust boundaries.
+- 5. `decisions/ADR-0002-stack-baseline.md` — provisional technology baseline.
+- 6. `decisions/ADR-0007-controlled-download-and-deal-end.md` — VDR-only download, IC-pack, revocation, and post-deal handling policy; legal and implementation review remain pending.
+-+7. `decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md` — on-premises VDR-only delivery scope and API-integration sequence; deployment and interface details remain pending.
+-diff --git a/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md b/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
+-new file mode 100644
+-index 0000000..80e0558
+---- /dev/null
+-+++ b/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
+-@@ -0,0 +1,55 @@
+-+# ADR-0008: On-premises VDR delivery and late platform-API integration
+-+
+-+- **Status:** Product delivery direction accepted; deployment topology and integration contract pending
+-+- **Date:** 2026-11-10
+-+- **Scope:** VDR deliverable and its eventual on-premises installation only. This ADR does not authorize inclusion of private application source or non-VDR services in this repository.
+-+
+-+## Context
+-+
+-+The product owner clarified that the VDR is intended to run on premises as a separately delivered system and be connected to the actual platform API only at a later integration stage. The private application source and runtime are not available in this repository. A prior source listing and excerpts must not be copied into public Git or treated as a complete architecture review.
+-+
+-+The repository remains a design scaffold. Existing technology choices and deployment notes are provisional and do not establish compatibility with the target on-premises environment.
+-+
+-+## Decision
+-+
+-+### 1. Keep the deliverable limited to the VDR
+-+
+-+The VDR scope includes its own room and membership policy, document/version lifecycle, private storage boundary, safe preview, download-approval flow, and audit requirements. Do not add or copy private platform API implementation, unrelated application modules, or AI/financial/ESG/crawler service logic into this deliverable. Analysis remains outside this VDR scope and cannot expand VDR permissions.
+-+
+-+### 2. Treat Git as source/version management, not a production dependency
+-+
+-+- The on-premises VDR must not require a live GitHub connection to start or serve VDR requests.
+-+- Deliver and install a versioned VDR artifact through an explicitly approved deployment process. Production secrets, customer data, model caches, runtime datasets, and credentials are not part of the source artifact or public Git history.
+-+- The deployment is on premises, but this alone does not imply an air-gapped environment. Outbound network dependencies must be enumerated and approved before deployment; none are assumed by this ADR.
+-+
+-+### 3. Defer actual platform-API connection until the VDR passes its own gates
+-+
+-+- Design a technology-neutral integration boundary early enough to avoid coupling the VDR UI to private API implementation details.
+-+- Implement and test the VDR's own room/document authorization, membership revocation, download approval, and audit behavior with synthetic identities and documents before connecting the actual platform API.
+-+- Add the actual API integration as a later adapter/integration stage. Its endpoint mapping, identity claims, session trust, and lifecycle events must be verified in the private environment; none may be guessed from partial source excerpts.
+-+- The VDR must enforce its own server-side room, folder, document/version, and download policy. An identity or membership assertion from another service may establish a principal only after trusted server-side validation; it must not bypass or widen VDR ACLs.
+-+- Do not put private API code, secrets, production identifiers, or internal business logic into this repository or a public patch. Use synthetic examples and abstract interface contracts here.
+-+
+-+### 4. Validate the on-premises target before claiming deployability
+-+
+-+Before packaging for a real host, confirm the target operating system/runtime, network boundaries, reverse proxy/TLS, identity path, database, private object storage, key management, backups, preview isolation, malware scanning, logging, monitoring, and update/rollback process. These choices remain provisional until reviewed against the actual environment.
+-+
+-+## Consequences
+-+
+-+- VDR policy and tests can advance without access to the private application source or large runtime/cache directories.
+-+- UI and workflow demonstrations must use synthetic data until server-side authorization and storage are integrated and reviewed.
+-+- A stable API contract and adapter boundary are design prerequisites, but the actual private API connection remains deferred.
+-+- No statement in this ADR establishes production readiness, deployment compatibility, or approval to use confidential data.
+-+
+-+## Open items before on-premises implementation
+-+
+-+1. Specify the target host topology, OS/runtime, container or service-management approach, network zones, and inbound/outbound rules.
+-+2. Define the technology-neutral identity and lifecycle contract and decide which service is authoritative for each identity attribute; validate this only in the private environment.
+-+3. Select and threat-model database, private object storage, tenant/room key boundaries, backup/restore, malware scanning, and preview isolation.
+-+4. Define artifact provenance, integrity verification, dependency inventory, secret injection, update, rollback, and vulnerability-response processes.
+-+5. Complete VDR-only authorization and delivery tests before integration, including per-investor revocation and denial of outstanding unredeemed download capabilities.
+-+6. Approve any required external dependencies (such as identity, email, or scanning services) and their privacy/network implications; do not silently add them.
+-+
+-+## Implementation gate
+-+
+-+Do not connect confidential production data or the private API until the VDR-only policy, authorization tests, storage/delivery design, and on-premises deployment review are complete. This ADR records scope and sequencing only; it does not approve production integration.
