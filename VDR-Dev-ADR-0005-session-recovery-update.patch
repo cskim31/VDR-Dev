@@ -1,0 +1,58 @@
+diff --git a/docs/decisions/ADR-0005-identity-session-proposal.md b/docs/decisions/ADR-0005-identity-session-proposal.md
+index 3250942..980301e 100644
+--- a/docs/decisions/ADR-0005-identity-session-proposal.md
++++ b/docs/decisions/ADR-0005-identity-session-proposal.md
+@@ -1,6 +1,6 @@
+ # ADR-0005: Identity, MFA, and web-session proposal
+ 
+-- **Status:** Provisional design baseline accepted by the product owner; provider selection and production integration remain pending platform/security review
++- **Status:** Provisional design baseline accepted by the product owner; vendor selection and production integration remain pending platform/security review
+ - **Date:** 2026-11-10
+ - **Scope:** Decision proposal only. No identity provider, production session, authentication route, or protected data flow is implemented or approved by this document.
+ 
+@@ -14,11 +14,11 @@ The product owner selected the managed-OIDC and same-origin BFF/session directio
+ 
+ 1. **Use managed OpenID Connect (OIDC), not a bespoke password store.** Select the provider only after checking the actual InvestMatch platform, account lifecycle, tenant model, MFA assurance signals, recovery requirements, regional/privacy constraints, and commercial terms.
+ 2. **Use OIDC Authorization Code flow with PKCE.** Keep provider credentials and token exchange on the server side where the chosen topology permits. Do not put long-lived access or refresh tokens in browser local storage.
+-3. **Prefer a same-origin Next.js backend-for-frontend (BFF) session.** Give the browser only an opaque, host-only session cookie marked `Secure`, `HttpOnly`, and `SameSite=Lax`; keep session state server-side. Exact session-store technology, idle timeout, absolute lifetime, and rotation policy remain open until deployment constraints are known.
++3. **Prefer a same-origin Next.js backend-for-frontend (BFF) session.** Give the browser only an opaque, host-only session cookie marked `Secure`, `HttpOnly`, and `SameSite=Lax`; keep session state server-side. The product owner selected provisional pilot targets of a **15-minute idle timeout** and **8-hour absolute session lifetime**. Require re-authentication for security-sensitive administrative changes. Session-store technology, rotation details, exact triggers, and final timeout approval remain subject to platform and security review.
+ 4. **Protect cookie-authenticated state changes against CSRF.** Use an anti-CSRF mechanism plus Origin/Referer validation as appropriate; do not treat `SameSite` alone as the complete control. OIDC callback protections (`state`, `nonce`, and PKCE) must be validated.
+ 5. **Keep FastAPI as the authorization authority.** It must resolve the principal, room membership, role, MFA status, current ACL, and requested action from trusted server-side state on every protected request. Never accept browser-supplied user IDs, role names, organization IDs, or “MFA verified” booleans as authority. Define and secure the BFF-to-API identity assertion after the actual network topology is known.
+ 6. **Require MFA for every VDR role.** Enforce this through the chosen identity provider and have the backend validate a provider-documented, trustworthy assurance signal. Normalize that signal server-side; do not assume that a generic `amr` value or an ID-token field has the same meaning across providers.
+-7. **Fail closed for recovery and provider outages.** Account recovery, lost MFA factors, deactivation, session revocation, provider outage, invalid assurance claims, and unavailable membership/ACL lookups must never silently downgrade a VDR session to unauthenticated or lower-assurance access. There is no support-staff bypass in the current policy.
++7. **Fail closed for recovery and provider outages.** Use the chosen identity provider's documented strong account/MFA recovery process; do not add an app-side helpdesk MFA bypass. Audit recovery and factor re-enrollment events. If recovery cannot establish the required assurance, keep VDR access blocked until an approved recovery path succeeds. Deactivation, session revocation, provider outage, invalid assurance claims, and unavailable membership/ACL lookups must never silently downgrade access. There is no support-staff bypass in the current policy.
+ 
+ ## Alternatives considered
+ 
+@@ -29,15 +29,15 @@ The product owner selected the managed-OIDC and same-origin BFF/session directio
+ ## Product-owner decisions still required
+ 
+ - Confirm the selected direction against the actual platform and deployment topology before implementation; no provider has been selected.
+-- What idle timeout, absolute session lifetime, and re-authentication triggers should apply? Consider step-up for sensitive actions, though investor original-file downloads remain disabled by default.
+-- What account-recovery and lost-MFA process is acceptable, and who may administer it? The process must not create an unaudited MFA bypass.
++- The product owner selected provisional pilot targets of 15 minutes idle / 8 hours absolute, with re-authentication for security-sensitive administrative changes. Security review must validate the final values and precise trigger list before implementation.
++- The product owner prefers recovery through the managed identity provider only, with no app-side MFA bypass and auditable recovery/re-enrollment. Verify that the chosen provider's recovery process meets the required identity-assurance standard before selection.
+ - Which identity provider, data region, and contractual/privacy conditions are acceptable after the actual platform and legal requirements are reviewed?
+ 
+ ## Required verification before implementation
+ 
+ - Document the browser, Next.js server, FastAPI, identity provider, and data-store trust boundaries for the real deployment target.
+ - Verify supported MFA assurance claims, logout/revocation behavior, recovery controls, account deactivation, and provider outage handling.
+-- Define session lifetime and re-authentication policy with the product owner and security reviewer.
++- Validate the provisional 15-minute idle / 8-hour absolute session targets and precise re-authentication triggers with the security reviewer before implementation.
+ - Test missing/invalid/expired/revoked session, failed MFA, CSRF, cross-room membership, user deactivation, and revocation propagation using synthetic accounts.
+ - Confirm that every route and data-access path invokes the authoritative FastAPI policy and cannot trust client-selected scope.
+ 
+diff --git a/docs/phases/phase-0b-readiness.md b/docs/phases/phase-0b-readiness.md
+index 5f7c192..70b019a 100644
+--- a/docs/phases/phase-0b-readiness.md
++++ b/docs/phases/phase-0b-readiness.md
+@@ -21,7 +21,7 @@ Record each decision in an ADR or an approved policy document. Label candidates
+ 
+ ### 1. Identity, MFA, sessions, and browser/API boundary
+ 
+-- The product owner accepted the managed-OIDC plus same-origin BFF/server-side-session direction as a provisional design baseline in [`ADR-0005-identity-session-proposal.md`](../decisions/ADR-0005-identity-session-proposal.md). Provider choice, platform compatibility, exact session settings, and production implementation remain unapproved.
++- The product owner accepted managed OIDC plus a same-origin BFF/server-side session as the provisional baseline, with 15-minute idle / 8-hour absolute session targets and identity-provider-only MFA recovery without an app-side bypass. See [`ADR-0005-identity-session-proposal.md`](../decisions/ADR-0005-identity-session-proposal.md). Provider choice, platform compatibility, final timeout/re-authentication rules, and production implementation remain unapproved.
+ - Select an identity provider and account lifecycle, including recovery, deactivation, and MFA enrollment/reset.
+ - Define web-to-API trust boundaries, session/token format, storage, expiry, rotation, revocation, and CSRF protections.
+ - Define how every VDR role is prevented from accessing protected routes without a current MFA assertion.
