@@ -21,6 +21,7 @@ Record each decision in an ADR or an approved policy document. Label candidates 
 
 ### 1. Identity, MFA, sessions, and browser/API boundary
 
+- The product owner accepted the managed-OIDC plus same-origin BFF/server-side-session direction as a provisional design baseline in [`ADR-0005-identity-session-proposal.md`](../decisions/ADR-0005-identity-session-proposal.md). Provider choice, platform compatibility, exact session settings, and production implementation remain unapproved.
 - Select an identity provider and account lifecycle, including recovery, deactivation, and MFA enrollment/reset.
 - Define web-to-API trust boundaries, session/token format, storage, expiry, rotation, revocation, and CSRF protections.
 - Define how every VDR role is prevented from accessing protected routes without a current MFA assertion.
