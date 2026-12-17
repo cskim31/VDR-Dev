@@ -1,5 +1,5 @@
-# VDR/API service — provisional FastAPI
+# VDR/API service — FastAPI
 
-Authoritative API for identity context, organization/project scope, data rooms, memberships, ACLs, files, invitations, Q&A, audit, and report access. Every protected route must call centralized server-side authorization.
+Intended authoritative API for identity context, organization/project scope, data rooms, memberships, ACLs, files, invitations, Q&A, audit, and report access. Every protected route must call centralized server-side authorization.
 
-**Status:** documentation scaffold only; no runtime code or database migrations yet. Authentication provider and session/token model remain unselected.
+**Implemented now:** non-sensitive `/health` endpoint only. No authentication, VDR routes, database, migrations, or storage. Authentication provider and session/token model remain unselected. Run from repository root with `uvicorn services.api.app.main:app --host 0.0.0.0 --port 8000 --reload`.
