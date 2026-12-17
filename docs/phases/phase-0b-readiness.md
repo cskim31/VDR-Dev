@@ -29,8 +29,8 @@ Record each decision in an ADR or an approved policy document. Label candidates 
 
 ### 2. Invitations and membership lifecycle
 
-- The product owner selected a provisional 7-day single-use invitation link and an explicit expiry date for every room membership. See [`ADR-0006-invitation-and-membership-lifecycle.md`](../decisions/ADR-0006-invitation-and-membership-lifecycle.md).
-- Define role-specific invite authority, any dual-approval requirement, maximum membership durations, external-reviewer duration defaults, and renewal/room-close behavior before implementation.
+- The product owner selected a provisional 7-day single-use invitation link; explicit membership expiry for every room member; maximums of internal 365 days, investor 90 days (or room close, whichever comes first), and external reviewer 30 days; and limited role-specific invite authority. See [`ADR-0006-invitation-and-membership-lifecycle.md`](../decisions/ADR-0006-invitation-and-membership-lifecycle.md).
+- Before implementation, resolve dual approval for privileged grants/ownership transfer, when membership duration starts, renewal notices, and precise room-close behavior.
 - Define reviewer access start/end and how room closure, company changes, or user deactivation revoke access.
 - Specify how external reviewers receive narrow folder scopes and mandatory expiry.
 
