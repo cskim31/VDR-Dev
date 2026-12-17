@@ -17,3 +17,4 @@ This repository is a greenfield scaffold. Documentation and module folders do no
 4. `architecture/proposed-repository-tree.md` — service and trust boundaries.
 5. `decisions/ADR-0002-stack-baseline.md` — provisional technology baseline.
 6. `decisions/ADR-0007-controlled-download-and-deal-end.md` — VDR-only download, IC-pack, revocation, and post-deal handling policy; legal and implementation review remain pending.
+7. `decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md` — on-premises VDR-only delivery scope and API-integration sequence; deployment and interface details remain pending.
