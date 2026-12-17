@@ -16,3 +16,4 @@ This repository is a greenfield scaffold. Documentation and module folders do no
 3. `security/README.md` — permission model and threat-model drafts; not a production security guarantee.
 4. `architecture/proposed-repository-tree.md` — service and trust boundaries.
 5. `decisions/ADR-0002-stack-baseline.md` — provisional technology baseline.
+6. `decisions/ADR-0007-controlled-download-and-deal-end.md` — VDR-only download, IC-pack, revocation, and post-deal handling policy; legal and implementation review remain pending.
