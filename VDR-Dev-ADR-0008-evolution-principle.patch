@@ -1,0 +1,19 @@
+diff --git a/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md b/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
+index 80e0558..4c08c39 100644
+--- a/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
++++ b/docs/decisions/ADR-0008-on-prem-vdr-delivery-and-late-api-integration.md
+@@ -34,6 +34,14 @@ The VDR scope includes its own room and membership policy, document/version life
+ 
+ Before packaging for a real host, confirm the target operating system/runtime, network boundaries, reverse proxy/TLS, identity path, database, private object storage, key management, backups, preview isolation, malware scanning, logging, monitoring, and update/rollback process. These choices remain provisional until reviewed against the actual environment.
+ 
++### 5. Preserve an evolvable and hardenable design
++
++- Keep deployment and integration choices replaceable through explicit, versioned interfaces; do not bake the current single-server development profile, a specific provider, or an unverified private-API detail into VDR policy.
++- Design the development deployment so it can later move to stronger host, network, and storage isolation without changing the meaning of room membership or document ACLs.
++- Version configuration and data schemas; provide reviewed migrations, recovery, and rollback procedures before storing confidential data.
++- Preserve security invariants as the system evolves: deny-by-default authorization, live ACL/revocation checks, fail-closed delivery, least privilege, and auditable changes. Improvements may strengthen these controls; weakening them requires an explicit product-owner decision, threat review, and tests.
++- Future extensibility is not a reason to defer the minimum controls required for the current deployment stage.
++
+ ## Consequences
+ 
+ - VDR policy and tests can advance without access to the private application source or large runtime/cache directories.
