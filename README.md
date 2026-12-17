@@ -19,4 +19,4 @@ Greenfield scaffold for a virtual data room and optional document analysis. It i
 
 **Do not use this skeleton with confidential materials or present it as a functioning VDR.** Existing InvestMatch pitch-deck behavior remains unverified. Keep match/pitch-deck access separate from future VDR membership.
 
-See [`docs/phases/phase-0a.md`](docs/phases/phase-0a.md) for setup and [`docs/architecture/proposed-repository-tree.md`](docs/architecture/proposed-repository-tree.md) for boundaries.
+See [`docs/phases/phase-0a.md`](docs/phases/phase-0a.md) for setup, [`docs/security/README.md`](docs/security/README.md) for the proposed permission/threat model awaiting approval, and [`docs/architecture/proposed-repository-tree.md`](docs/architecture/proposed-repository-tree.md) for boundaries.
