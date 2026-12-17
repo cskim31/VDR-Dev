@@ -1,0 +1,192 @@
+diff --git a/LICENSE b/LICENSE
+new file mode 100644
+index 0000000..658868c
+--- /dev/null
++++ b/LICENSE
+@@ -0,0 +1,7 @@
++Copyright (c) 2026 Changsik Kim. All rights reserved.
++
++The original materials in this repository are proprietary. No license or other permission is granted, whether by implication, estoppel, or otherwise, to copy, reproduce, modify, publish, distribute, sublicense, or commercially exploit those original materials without prior written permission from Changsik Kim.
++
++This notice applies only to materials for which Changsik Kim holds the relevant rights. Third-party software, dependencies, assets, trademarks, and contributions owned by others remain governed by their applicable licenses and rights; this notice does not supersede them. Review the applicable notices before using or redistributing any such material.
++
++No technical measure can guarantee that publicly accessible files will not be copied. This notice states the intended rights and restrictions; it is not a technical copy-protection mechanism or a substitute for jurisdiction-specific legal advice.
+diff --git a/README.md b/README.md
+index 4d0acdb..50ee58f 100644
+--- a/README.md
++++ b/README.md
+@@ -14,9 +14,15 @@ Greenfield scaffold for a virtual data room and optional document analysis. It i
+ 
+ - Next.js development page with a same-origin health-status proxy
+ - FastAPI `/health` endpoint and OpenAPI schema
+-- API tests for the current health-only API
+-- No authentication, room/file routes, database, storage, migrations, queue, or document analysis yet
++- Pure Python, framework-independent VDR authorization policy primitives with unit tests; not connected to authentication, HTTP routes, or a database
++- No authentication integration, room/file routes, database, storage, migrations, queue, or document analysis yet
+ 
+ **Do not use this skeleton with confidential materials or present it as a functioning VDR.** Existing InvestMatch pitch-deck behavior remains unverified. Keep match/pitch-deck access separate from future VDR membership.
+ 
+-See [`docs/phases/phase-0a.md`](docs/phases/phase-0a.md) for setup, [`docs/security/README.md`](docs/security/README.md) for the proposed permission/threat model awaiting approval, and [`docs/architecture/proposed-repository-tree.md`](docs/architecture/proposed-repository-tree.md) for boundaries.
++## Project attribution and use
++
++- **Project developer:** Changsik Kim
++- **Copyright:** Copyright (c) 2026 Changsik Kim. All rights reserved. The original project materials are proprietary; no permission to reproduce or redistribute them is granted without prior written authorization. See [`LICENSE`](LICENSE).
++- Third-party components and separately identified contributions remain subject to their respective rights and licenses. This notice does not replace their terms.
++
++See [`docs/phases/phase-0a.md`](docs/phases/phase-0a.md) for the current status, [`docs/phases/phase-0b-readiness.md`](docs/phases/phase-0b-readiness.md) for next-stage approval gates, [`docs/security/README.md`](docs/security/README.md) for security design, and [`docs/architecture/proposed-repository-tree.md`](docs/architecture/proposed-repository-tree.md) for boundaries.
+diff --git a/docs/README.md b/docs/README.md
+index c659fdd..7e41ba1 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -5,12 +5,14 @@
+ - `security/`: proposed permission matrices and STRIDE threat models; pending approval and not implemented behavior.
+ - `decisions/`: architecture decision records (ADRs).
+ - `phases/`: implementation status, setup, and release gates.
++- `LICENSE` (repository root): proprietary rights notice for original project materials; third-party licenses remain separate.
+ 
+ This repository is a greenfield scaffold. Documentation and module folders do not imply that production features are implemented or deployed.
+ 
+ ## Start here
+ 
+-1. `phases/phase-0a.md` — current executable skeleton and local run instructions.
+-2. `security/README.md` — permission model and threat-model drafts to review before protected endpoints.
+-3. `architecture/proposed-repository-tree.md` — service and trust boundaries.
+-4. `decisions/ADR-0002-stack-baseline.md` — provisional technology baseline.
++1. `phases/phase-0a.md` — current executable skeleton, pure policy scaffolding, and local run instructions.
++2. `phases/phase-0b-readiness.md` — decisions and exit criteria before protected-data work.
++3. `security/README.md` — permission model and threat-model drafts; not a production security guarantee.
++4. `architecture/proposed-repository-tree.md` — service and trust boundaries.
++5. `decisions/ADR-0002-stack-baseline.md` — provisional technology baseline.
+diff --git a/docs/phases/README.md b/docs/phases/README.md
+index 1352a40..21e2bb5 100644
+--- a/docs/phases/README.md
++++ b/docs/phases/README.md
+@@ -1,9 +1,9 @@
+ # Implementation phases
+ 
+-- [x] Initial executable skeleton: Next.js UI, FastAPI health endpoint, same-origin health proxy, API tests, and OpenAPI export. This is not a VDR.
+-- [ ] Phase 0A approvals — confirm pilot audience, roles, permission matrix, threat model, AI/data policy, and deployment assumptions.
+-- [ ] Phase 0B — actual InvestMatch integration discovery (blocked until source/runtime access).
+-- [ ] Phase 1 — VDR security foundation: approved identity integration, rooms, membership, ACL, private storage, versions, audit.
++- [x] Initial executable skeleton: Next.js UI, FastAPI health endpoint, same-origin health proxy, health/API tests, and OpenAPI export. This is not a VDR.
++- [x] Phase 0A — pilot permission decisions documented; bilingual permission and STRIDE drafts plus framework-independent policy primitives and unit tests merged. No auth, database, protected route, or file handling integration exists.
++- [ ] Phase 0B — close identity/session/MFA, invitation, retention, NDA/privacy, AI-processing, storage/file-pipeline, and deployment decisions. See [phase-0b-readiness.md](phase-0b-readiness.md). Actual InvestMatch source/runtime discovery remains blocked until access is provided; do not assume compatibility.
++- [ ] Phase 1 — implement the approved VDR security foundation: identity integration, rooms, membership, ACL, private storage, versions, and audit, only after Phase 0B exit criteria are met.
+ - [ ] Phase 2 — safe file processing, preview, publication, granular permissions.
+ - [ ] Phase 3 — DD approval, NDA records, Q&A, requests, audit workflows.
+ - [ ] Phase 4 — opt-in analysis consent, authorized snapshots, isolated worker, extraction/OCR.
+diff --git a/docs/phases/phase-0a.md b/docs/phases/phase-0a.md
+index d4278c2..4de2b5a 100644
+--- a/docs/phases/phase-0a.md
++++ b/docs/phases/phase-0a.md
+@@ -1,13 +1,13 @@
+ # Phase 0A / Initial executable skeleton and security design
+ 
+-**Status:** Health-only web/API skeleton is implemented and locally smoke-tested. Bilingual permission matrices and STRIDE threat models are drafted. Product owner confirmed initial pilot audience, all-member MFA, disabled-by-default downloads, and live ACL enforcement for derived reports. Identity/session, retention, NDA and AI data policy remain open; no protected VDR capability is implemented.
++**Status:** Health-only web/API skeleton is implemented and locally smoke-tested. Bilingual permission matrices and STRIDE threat models are drafted. Framework-independent authorization policy primitives and unit tests are present, but are not connected to authentication, HTTP routes, or a database. Product owner confirmed initial pilot audience, all-member MFA, disabled-by-default downloads, and live ACL enforcement for derived reports. Identity/session, retention, NDA and AI data policy remain open; no protected VDR capability is implemented.
+ 
+ ## Implemented executable scope
+ 
+ - Next.js 15.5.31 + TypeScript landing page and same-origin `/api/health` proxy.
+ - FastAPI `/health` endpoint and generated OpenAPI schema.
+-- API tests for health and the current health-only OpenAPI surface.
+-- No authentication, VDR endpoints, database, file upload/storage, migrations, queue, or analysis-worker implementation.
++- Health/API tests and a pure policy unit-test suite; the OpenAPI surface remains health-only.
++- No authentication integration, protected VDR endpoints, database, file upload/storage, migrations, queue, or analysis-worker implementation.
+ 
+ ## Security design artifacts (proposed, not code)
+ 
+@@ -49,7 +49,7 @@ Open forwarded port 3000. For Codespaces, the Next.js server-side proxy reaches
+ 
+ ## Verification performed in the development workspace
+ 
+-- `pytest services/api/tests`: **2 passed**.
++- `PYTHONPATH=. python -m pytest -q services/api/tests`: **21 passed** (2 health/API tests and 19 pure authorization-policy tests).
+ - OpenAPI export: generated `packages/contracts/openapi.json`; current API exposes only `/health`.
+ - Next.js production build: **passed**.
+ - ESLint: **passed**.
+diff --git a/docs/phases/phase-0b-readiness.md b/docs/phases/phase-0b-readiness.md
+new file mode 100644
+index 0000000..6340703
+--- /dev/null
++++ b/docs/phases/phase-0b-readiness.md
+@@ -0,0 +1,79 @@
++# Phase 0B — Security and product decision readiness
++
++**Status:** Planning only. This document organizes decisions needed before protected VDR routes or confidential-data workflows. It does not approve a vendor, legal term, infrastructure choice, or production control.
++
++## Goal
++
++Turn the approved pilot policy into an implementation-ready security and product design while continuing only with non-sensitive scaffolding and synthetic-data tests. The InvestMatch production repository and runtime remain unavailable; no compatibility or integration is assumed.
++
++## Confirmed pilot constraints
++
++- Initial audience: InvestMatch fundraising; only company-approved/authorized materials may be presented to invited investors.
++- MFA is mandatory for every VDR member.
++- Investor downloads of original files are disabled by default, with company approval per document as the exception.
++- Derived reports, summaries, citations, and quotes are sensitive. Re-check current source ACLs on every read and hide results when a source is no longer accessible.
++- AI analysis is a separate opt-in capability and cannot grant access that the VDR ACL denies.
++- The policy module is framework-independent scaffolding only. Authentication, HTTP routes, persistence, and file handling are not implemented.
++
++## Decisions to close
++
++Record each decision in an ADR or an approved policy document. Label candidates as proposals until the product owner approves them.
++
++### 1. Identity, MFA, sessions, and browser/API boundary
++
++- Select an identity provider and account lifecycle, including recovery, deactivation, and MFA enrollment/reset.
++- Define web-to-API trust boundaries, session/token format, storage, expiry, rotation, revocation, and CSRF protections.
++- Define how every VDR role is prevented from accessing protected routes without a current MFA assertion.
++- Specify authorization failure behavior, rate limits, and security-event logging without leaking tenant/document existence.
++
++### 2. Invitations and membership lifecycle
++
++- Define who can invite, invitation acceptance, one-time token handling, expiry, revocation, re-invitation, and audit evidence.
++- Define reviewer access start/end and how room closure, company changes, or user deactivation revoke access.
++- Specify how external reviewers receive narrow folder scopes and mandatory expiry.
++
++### 3. NDA, privacy, retention, and deletion
++
++- Obtain legal review of NDA text, versioning, acceptance evidence, governing entity, and applicable jurisdictions.
++- Set retention/deletion schedules by data category, including closed rooms, audit events, derived artifacts, backups, and legal holds.
++- Define data-subject requests, export, deletion verification, and incident notification responsibilities.
++
++### 4. AI and derived-data processing
++
++- Keep analysis off by default until explicit company opt-in and required user notices/consent are designed.
++- Approve provider, processing region, subprocessors, retention, model-training use, logging, and deletion terms before sending any document content externally.
++- Define human review, citation/source lineage, prompt-injection handling, output release approval, cost limits, and failure behavior.
++- Require the same live source-ACL checks for every derived-data read; analysis never widens source permissions.
++
++### 5. File pipeline and storage
++
++- Select private object storage, tenant/room key boundaries, encryption/KMS ownership and rotation, backup, and recovery approach.
++- Define upload validation, malware scanning, quarantine, safe preview/conversion sandbox, file-size/type limits, and deletion behavior.
++- Prevent public object URLs and ensure download authorization is checked immediately before issuing any short-lived delivery capability.
++
++### 6. Operations, audit, and deployment
++
++- Approve hosting region, network boundaries, secrets management, environment separation, logging redaction, monitoring, and incident response.
++- Define append-only audit requirements, access reviews, backup restoration tests, vulnerability management, and independent security review.
++- Confirm provisional stack/infrastructure assumptions against the actual deployment target; do not claim production compatibility before this review.
++
++## Phase 0B work products
++
++1. Approved ADRs for identity/session/MFA, invitation lifecycle, retention/deletion, and storage/file pipeline.
++2. Legal/privacy sign-off for NDA and AI data-processing terms before those workflows are implemented.
++3. Updated permission and STRIDE documents reflecting the chosen controls and residual risks.
++4. A threat-informed implementation plan covering tenant scoping, deny-by-default behavior, audit, revocation, and failure cases.
++5. Synthetic-data test plan for list/search/preview/download, invitation revocation/expiry, and current-source-ACL checks on derived findings.
++6. A production readiness checklist with an explicit owner for each blocking action.
++
++## Exit criteria before protected-data implementation
++
++- Product owner approves the decisions above; legal/privacy review is complete where required.
++- Identity, persistence, object-storage, and audit boundaries have been reviewed together, including failure modes.
++- Authorization integration design demonstrates that all trusted policy inputs are resolved server-side and that every protected request is checked.
++- Security test plan includes cross-room/cross-organization denial, MFA failure, invitation expiry/revocation, download opt-in, and source-ACL revocation for derived data.
++- No unresolved critical/high threat is accepted without a named owner and explicit risk sign-off.
++
++## Non-goals and safety gate
++
++Until exit criteria are met, do not add production authentication, protected document routes, confidential-data migrations, uploads, real investor/customer documents, or external AI document transmission. Continue only with design work, policy unit tests, and synthetic fixtures. This readiness plan is not a security audit, legal opinion, or production authorization.
