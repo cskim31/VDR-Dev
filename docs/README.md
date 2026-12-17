@@ -2,7 +2,7 @@
 
 - `design/`: Korean and English product/technical design specifications.
 - `architecture/`: system boundaries, flows, data tree, and provisional monorepo structure.
-- `security/`: proposed permission matrices and STRIDE threat models; pending approval and not implemented behavior.
+- `security/`: permission/threat design and a proposed transparent distribution/vulnerability monitoring plan; not implemented behavior.
 - `decisions/`: architecture decision records (ADRs).
 - `phases/`: implementation status, setup, and release gates.
 - `LICENSE` (repository root): proprietary rights notice for original project materials; third-party licenses remain separate.
