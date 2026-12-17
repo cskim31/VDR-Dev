@@ -1,13 +1,13 @@
 # Phase 0A / Initial executable skeleton and security design
 
-**Status:** Health-only web/API skeleton is implemented and locally smoke-tested. Bilingual permission matrices and STRIDE threat models are drafted. Product owner confirmed initial pilot audience, all-member MFA, disabled-by-default downloads, and live ACL enforcement for derived reports. Identity/session, retention, NDA and AI data policy remain open; no protected VDR capability is implemented.
+**Status:** Health-only web/API skeleton is implemented and locally smoke-tested. Bilingual permission matrices and STRIDE threat models are drafted. Framework-independent authorization policy primitives and unit tests are present, but are not connected to authentication, HTTP routes, or a database. Product owner confirmed initial pilot audience, all-member MFA, disabled-by-default downloads, and live ACL enforcement for derived reports. Identity/session, retention, NDA and AI data policy remain open; no protected VDR capability is implemented.
 
 ## Implemented executable scope
 
 - Next.js 15.5.31 + TypeScript landing page and same-origin `/api/health` proxy.
 - FastAPI `/health` endpoint and generated OpenAPI schema.
-- API tests for health and the current health-only OpenAPI surface.
-- No authentication, VDR endpoints, database, file upload/storage, migrations, queue, or analysis-worker implementation.
+- Health/API tests and a pure policy unit-test suite; the OpenAPI surface remains health-only.
+- No authentication integration, protected VDR endpoints, database, file upload/storage, migrations, queue, or analysis-worker implementation.
 
 ## Security design artifacts (proposed, not code)
 
@@ -49,7 +49,7 @@ Open forwarded port 3000. For Codespaces, the Next.js server-side proxy reaches 
 
 ## Verification performed in the development workspace
 
-- `pytest services/api/tests`: **2 passed**.
+- `PYTHONPATH=. python -m pytest -q services/api/tests`: **21 passed** (2 health/API tests and 19 pure authorization-policy tests).
 - OpenAPI export: generated `packages/contracts/openapi.json`; current API exposes only `/health`.
 - Next.js production build: **passed**.
 - ESLint: **passed**.
