@@ -29,7 +29,8 @@ Record each decision in an ADR or an approved policy document. Label candidates 
 
 ### 2. Invitations and membership lifecycle
 
-- Define who can invite, invitation acceptance, one-time token handling, expiry, revocation, re-invitation, and audit evidence.
+- The product owner selected a provisional 7-day single-use invitation link and an explicit expiry date for every room membership. See [`ADR-0006-invitation-and-membership-lifecycle.md`](../decisions/ADR-0006-invitation-and-membership-lifecycle.md).
+- Define role-specific invite authority, any dual-approval requirement, maximum membership durations, external-reviewer duration defaults, and renewal/room-close behavior before implementation.
 - Define reviewer access start/end and how room closure, company changes, or user deactivation revoke access.
 - Specify how external reviewers receive narrow folder scopes and mandatory expiry.
 
