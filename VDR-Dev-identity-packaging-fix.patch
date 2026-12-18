@@ -1,0 +1,26 @@
+diff --git a/services/api/app/modules/identity/__init__.py b/services/api/app/modules/identity/__init__.py
+new file mode 100644
+index 0000000..b86d378
+--- /dev/null
++++ b/services/api/app/modules/identity/__init__.py
+@@ -0,0 +1 @@
++"""Identity domain and provider-neutral authentication contracts."""
+diff --git a/services/api/migrations/0001_identity_schema.sql b/services/api/app/modules/identity/migrations/0001_identity_schema.sql
+similarity index 100%
+rename from services/api/migrations/0001_identity_schema.sql
+rename to services/api/app/modules/identity/migrations/0001_identity_schema.sql
+diff --git a/services/api/pyproject.toml b/services/api/pyproject.toml
+index f746dd1..d1ce73b 100644
+--- a/services/api/pyproject.toml
++++ b/services/api/pyproject.toml
+@@ -18,3 +18,10 @@ dev = [
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+ addopts = "-ra"
++
++[tool.setuptools.packages.find]
++where = ["."]
++include = ["app*"]
++
++[tool.setuptools.package-data]
++"app.modules.identity" = ["migrations/*.sql"]
