@@ -1,0 +1,682 @@
+diff --git a/services/api/app/modules/identity/README.md b/services/api/app/modules/identity/README.md
+index b4dab32..b9e3a27 100644
+--- a/services/api/app/modules/identity/README.md
++++ b/services/api/app/modules/identity/README.md
+@@ -6,13 +6,14 @@ Resolve a validated external identity to a stable internal principal. Provider-s
+ 
+ - Provider-neutral identity and MFA evidence contracts.
+ - PostgreSQL lookup of exact `(issuer, subject)` links; email matching and automatic provisioning are not used.
++- A generic ID-token verifier backed by `joserfc`: it discovers keys only from the configured issuer, checks the discovery issuer exactly, restricts signing algorithms to an explicit asymmetric allowlist, retrieves same-origin or explicitly trusted JWKS over HTTPS, and refreshes once for an unknown key ID with a cooldown.
+ - A strict claim normalizer that checks issuer, audience/authorized party, time bounds, nonce, subject, authentication time, and an explicitly configured `acr`-to-MFA mapping.
+ 
+-The claim normalizer is **not** a JWT/JWS verifier. Call it only after a vetted OIDC library has verified the ID-token signature using trusted issuer/JWKS configuration. It intentionally does not accept generic `amr` or email as MFA or identity evidence.
++Use `OidcIdTokenVerifier` before `normalize_verified_id_token_claims`. The latter is not a JWT/JWS verifier by itself. Neither component accepts generic `amr` or email as MFA or identity evidence. The provider-specific `acr` mapping must be configured from the selected provider's documentation before login can be enabled.
+ 
+ ## Not implemented or approved
+ 
+-- OIDC discovery/JWKS retrieval, signature verification, authorization-code exchange, callback/state handling, concrete provider adapter, MFA claim mapping, login routes, sessions, `/api/me`, or protected VDR routes.
+-- Production identity-provider selection or production authentication approval.
++- Authorization-code exchange, browser callback and state/PKCE transaction handling, a concrete provider configuration, login routes, sessions, `/api/me`, protected VDR routes, or production authentication approval.
++- Provider selection. No actual IdP has been connected or approved for production.
+ 
+ Unknown external identities must continue to fail closed. Account linking/enrollment must be an explicit, separately authorized workflow; it must not match by email.
+diff --git a/services/api/app/modules/identity/oidc_token_verifier.py b/services/api/app/modules/identity/oidc_token_verifier.py
+new file mode 100644
+index 0000000..8efeb4c
+--- /dev/null
++++ b/services/api/app/modules/identity/oidc_token_verifier.py
+@@ -0,0 +1,318 @@
++"""Signature-verifying OIDC ID-token boundary backed by joserfc.
++
++The verifier discovers JWKS only from the configured issuer, validates the
++OIDC discovery issuer exactly, limits signing algorithms to an explicit
++asymmetric allowlist, and passes cryptographically verified claims to the
++provider-neutral policy normalizer. It never discovers an issuer from token
++claims, follows HTTP redirects, or accepts private JWK material.
++
++This is not an authorization-code callback, state/PKCE transaction store,
++provider-specific MFA configuration, session implementation, or login route.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import time
++from collections.abc import Mapping
++from dataclasses import dataclass
++from datetime import datetime
++from typing import Any
++from urllib.parse import urlsplit
++
++import httpx
++from joserfc import jwt
++from joserfc.errors import InvalidKeyIdError, JoseError
++from joserfc.jwk import KeySet
++
++from .oidc_validation import (
++    OidcValidationError,
++    OidcValidationPolicy,
++    normalize_verified_id_token_claims,
++)
++from .contracts import ValidatedExternalIdentity
++
++
++# Deliberately exclude "none" and all symmetric MAC algorithms. Deployments
++# should configure the narrowest algorithms actually supported by their IdP.
++ASYMMETRIC_ID_TOKEN_ALGORITHMS = frozenset(
++    {
++        "RS256",
++        "RS384",
++        "RS512",
++        "PS256",
++        "PS384",
++        "PS512",
++        "ES256",
++        "ES384",
++        "ES512",
++        "EdDSA",
++    }
++)
++_PRIVATE_JWK_MEMBERS = frozenset({"d", "p", "q", "dp", "dq", "qi", "oth", "k"})
++
++
++class OidcTokenVerificationError(ValueError):
++    """Non-sensitive failure while obtaining keys or verifying an ID token."""
++
++    def __init__(self, reason_code: str) -> None:
++        super().__init__(reason_code)
++        self.reason_code = reason_code
++
++
++@dataclass(frozen=True, slots=True)
++class _CachedKeys:
++    key_set: KeySet
++    algorithms: tuple[str, ...]
++    expires_at: float
++
++
++class OidcIdTokenVerifier:
++    """Verify ID-token signatures using discovery/JWKS from a configured issuer.
++
++    The caller owns the injected ``httpx.AsyncClient`` lifecycle. ``policy``
++    must contain exact issuer/client ID and an explicit provider-documented
++    ``acr`` MFA mapping. JWKS is cached per verifier instance; an unknown ``kid``
++    causes one bounded refresh for key rotation.
++    """
++
++    def __init__(
++        self,
++        *,
++        policy: OidcValidationPolicy,
++        http_client: httpx.AsyncClient,
++        allowed_algorithms: tuple[str, ...] = ("RS256",),
++        trusted_jwks_origins: tuple[str, ...] = (),
++        cache_ttl_seconds: int = 300,
++        max_document_bytes: int = 1_048_576,
++    ) -> None:
++        issuer_origin = _https_origin(policy.issuer)
++        if not allowed_algorithms or len(set(allowed_algorithms)) != len(allowed_algorithms):
++            raise ValueError("allowed_algorithms must be a non-empty unique tuple")
++        if not set(allowed_algorithms) <= ASYMMETRIC_ID_TOKEN_ALGORITHMS:
++            raise ValueError("only explicitly allowed asymmetric OIDC algorithms are supported")
++        if not 1 <= cache_ttl_seconds <= 3600:
++            raise ValueError("JWKS cache TTL must be between 1 and 3600 seconds")
++        if not 1024 <= max_document_bytes <= 4 * 1024 * 1024:
++            raise ValueError("document size limit must be between 1 KiB and 4 MiB")
++
++        allowed_origins = {issuer_origin}
++        allowed_origins.update(_https_origin(value) for value in trusted_jwks_origins)
++
++        self._policy = policy
++        self._http_client = http_client
++        self._configured_algorithms = allowed_algorithms
++        self._allowed_jwks_origins = frozenset(allowed_origins)
++        self._cache_ttl_seconds = cache_ttl_seconds
++        self._max_document_bytes = max_document_bytes
++        self._cache: _CachedKeys | None = None
++        self._cache_lock = asyncio.Lock()
++        self._last_forced_refresh_at: float | None = None
++        self._forced_refresh_cooldown_seconds = 30
++        self._discovery_url = _discovery_url(policy.issuer)
++
++    async def verify(
++        self,
++        id_token: str,
++        *,
++        expected_nonce: str,
++        now: datetime | None = None,
++    ) -> ValidatedExternalIdentity:
++        """Verify JWS signature and normalize claims; never accept decoded-only JWTs."""
++        if not isinstance(id_token, str) or not id_token or len(id_token) > 65_536:
++            raise OidcTokenVerificationError("invalid_id_token")
++
++        cached = await self._get_cached_keys()
++        try:
++            verified = self._decode(id_token, cached)
++        except InvalidKeyIdError:
++            # Key rotation may publish a new kid. Refresh exactly once; do not
++            # derive a discovery/JWKS URL from the untrusted token.
++            cached = await self._get_cached_keys(force_refresh=True)
++            try:
++                verified = self._decode(id_token, cached)
++            except (JoseError, ValueError) as error:
++                raise OidcTokenVerificationError("id_token_signature_invalid") from error
++        except (JoseError, ValueError) as error:
++            raise OidcTokenVerificationError("id_token_signature_invalid") from error
++
++        try:
++            return normalize_verified_id_token_claims(
++                verified.claims,
++                expected_nonce=expected_nonce,
++                policy=self._policy,
++                now=now,
++            )
++        except OidcValidationError as error:
++            raise OidcTokenVerificationError(error.reason_code) from error
++
++    def _decode(self, id_token: str, cached: _CachedKeys):
++        return jwt.decode(
++            id_token,
++            cached.key_set,
++            algorithms=cached.algorithms,
++        )
++
++    async def _get_cached_keys(self, *, force_refresh: bool = False) -> _CachedKeys:
++        current = self._cache
++        if not force_refresh and current is not None and current.expires_at > time.monotonic():
++            return current
++
++        async with self._cache_lock:
++            current = self._cache
++            now = time.monotonic()
++            if not force_refresh and current is not None and current.expires_at > now:
++                return current
++            if (
++                force_refresh
++                and current is not None
++                and self._last_forced_refresh_at is not None
++                and now - self._last_forced_refresh_at < self._forced_refresh_cooldown_seconds
++            ):
++                return current
++            if force_refresh:
++                # Rate-limit unknown-kid refreshes so arbitrary invalid tokens
++                # cannot turn JWKS rollover handling into a network DoS.
++                self._last_forced_refresh_at = now
++
++            try:
++                document = await self._get_json(self._discovery_url)
++                if not isinstance(document, Mapping) or document.get("issuer") != self._policy.issuer:
++                    raise OidcTokenVerificationError("discovery_issuer_mismatch")
++                jwks_uri = document.get("jwks_uri")
++                if not isinstance(jwks_uri, str):
++                    raise OidcTokenVerificationError("discovery_invalid")
++                if _https_origin(jwks_uri) not in self._allowed_jwks_origins:
++                    raise OidcTokenVerificationError("jwks_origin_not_trusted")
++
++                metadata_algorithms = document.get("id_token_signing_alg_values_supported")
++                if (
++                    not isinstance(metadata_algorithms, list)
++                    or not metadata_algorithms
++                    or not all(isinstance(value, str) for value in metadata_algorithms)
++                ):
++                    raise OidcTokenVerificationError("discovery_algorithms_invalid")
++                effective_algorithms = tuple(
++                    algorithm
++                    for algorithm in self._configured_algorithms
++                    if algorithm in metadata_algorithms
++                )
++                if not effective_algorithms:
++                    raise OidcTokenVerificationError("no_common_signing_algorithm")
++
++                jwks = await self._get_json(jwks_uri)
++                key_set = _import_public_signing_keys(jwks, effective_algorithms)
++            except OidcTokenVerificationError:
++                raise
++            except (httpx.HTTPError, json.JSONDecodeError, TypeError, ValueError, JoseError) as error:
++                raise OidcTokenVerificationError("oidc_metadata_unavailable_or_invalid") from error
++
++            refreshed = _CachedKeys(
++                key_set=key_set,
++                algorithms=effective_algorithms,
++                expires_at=time.monotonic() + self._cache_ttl_seconds,
++            )
++            self._cache = refreshed
++            return refreshed
++
++    async def _get_json(self, url: str) -> Mapping[str, Any]:
++        chunks: list[bytes] = []
++        total = 0
++        async with self._http_client.stream(
++            "GET",
++            url,
++            follow_redirects=False,
++        ) as response:
++            if response.is_redirect:
++                raise OidcTokenVerificationError("metadata_redirect_rejected")
++            response.raise_for_status()
++            content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
++            if content_type not in {"application/json", "application/jwk-set+json"}:
++                raise OidcTokenVerificationError("metadata_content_type_invalid")
++            content_length = response.headers.get("content-length")
++            if content_length is not None:
++                try:
++                    if int(content_length) > self._max_document_bytes:
++                        raise OidcTokenVerificationError("metadata_document_too_large")
++                except ValueError as error:
++                    raise OidcTokenVerificationError("metadata_content_length_invalid") from error
++            async for chunk in response.aiter_bytes():
++                total += len(chunk)
++                if total > self._max_document_bytes:
++                    raise OidcTokenVerificationError("metadata_document_too_large")
++                chunks.append(chunk)
++
++        document = json.loads(b"".join(chunks))
++        if not isinstance(document, Mapping):
++            raise OidcTokenVerificationError("metadata_document_invalid")
++        return document
++
++
++def _import_public_signing_keys(jwks: object, algorithms: tuple[str, ...]) -> KeySet:
++    if not isinstance(jwks, Mapping):
++        raise OidcTokenVerificationError("jwks_invalid")
++    raw_keys = jwks.get("keys")
++    if not isinstance(raw_keys, list) or not raw_keys:
++        raise OidcTokenVerificationError("jwks_invalid")
++
++    accepted: list[dict[str, Any]] = []
++    seen_kids: set[str] = set()
++    for raw_key in raw_keys:
++        if not isinstance(raw_key, Mapping):
++            raise OidcTokenVerificationError("jwks_invalid")
++        if _PRIVATE_JWK_MEMBERS.intersection(raw_key):
++            raise OidcTokenVerificationError("private_key_material_in_jwks")
++
++        kid = raw_key.get("kid")
++        if not isinstance(kid, str) or not kid:
++            raise OidcTokenVerificationError("jwks_key_id_missing")
++        use = raw_key.get("use")
++        if use not in (None, "sig"):
++            continue
++        key_ops = raw_key.get("key_ops")
++        if key_ops is not None and (
++            not isinstance(key_ops, list) or "verify" not in key_ops
++        ):
++            continue
++        algorithm = raw_key.get("alg")
++        if algorithm is not None and algorithm not in algorithms:
++            continue
++        if kid in seen_kids:
++            raise OidcTokenVerificationError("jwks_duplicate_key_id")
++        seen_kids.add(kid)
++        accepted.append(dict(raw_key))
++
++    if not accepted:
++        raise OidcTokenVerificationError("jwks_has_no_usable_signing_keys")
++    return KeySet.import_key_set({"keys": accepted})
++
++
++def _https_origin(value: str) -> str:
++    try:
++        parsed = urlsplit(value)
++        port = parsed.port
++    except ValueError as error:
++        raise ValueError("OIDC endpoints must be valid HTTPS URLs") from error
++    if (
++        parsed.scheme != "https"
++        or not parsed.hostname
++        or parsed.username is not None
++        or parsed.password is not None
++        or parsed.query
++        or parsed.fragment
++    ):
++        raise ValueError("OIDC endpoints must be HTTPS URLs without credentials, queries, or fragments")
++    host = parsed.hostname.lower()
++    netloc = host if port is None else f"{host}:{port}"
++    return f"https://{netloc}"
++
++
++def _discovery_url(issuer: str) -> str:
++    # Validate the operator-configured issuer once; never use an untrusted token
++    # claim to construct a network request.
++    _https_origin(issuer)
++    parsed = urlsplit(issuer)
++    if parsed.query or parsed.fragment:
++        raise ValueError("issuer must not contain a query or fragment")
++    return issuer.rstrip("/") + "/.well-known/openid-configuration"
+diff --git a/services/api/pyproject.toml b/services/api/pyproject.toml
+index d1ce73b..ce9f4a7 100644
+--- a/services/api/pyproject.toml
++++ b/services/api/pyproject.toml
+@@ -7,11 +7,12 @@ dependencies = [
+   "fastapi>=0.115,<1.0",
+   "uvicorn[standard]>=0.30,<1.0",
+   "psycopg[binary]>=3.2,<4.0",
++  "httpx>=0.27,<1.0",
++  "joserfc>=1.8,<2.0",
+ ]
+ 
+ [project.optional-dependencies]
+ dev = [
+-  "httpx>=0.27,<1.0",
+   "pytest>=8.0,<10.0",
+ ]
+ 
+diff --git a/services/api/tests/test_oidc_token_verifier.py b/services/api/tests/test_oidc_token_verifier.py
+new file mode 100644
+index 0000000..5ff7f21
+--- /dev/null
++++ b/services/api/tests/test_oidc_token_verifier.py
+@@ -0,0 +1,312 @@
++from __future__ import annotations
++
++import asyncio
++import base64
++from datetime import datetime, timezone
++
++import httpx
++import pytest
++from joserfc import jwt
++from joserfc.jwk import OctKey, RSAKey
++
++from services.api.app.modules.identity.contracts import MfaMethod
++from services.api.app.modules.identity.oidc_token_verifier import (
++    OidcIdTokenVerifier,
++    OidcTokenVerificationError,
++)
++from services.api.app.modules.identity.oidc_validation import OidcValidationPolicy
++
++
++ISSUER = "https://idp.example.test/realms/vdr"
++CLIENT_ID = "vdr-web-client"
++NONCE = "nonce-kept-in-server-transaction"
++NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
++NOW_TS = NOW.timestamp()
++POLICY = OidcValidationPolicy(
++    issuer=ISSUER,
++    client_id=CLIENT_ID,
++    accepted_mfa_acr={"urn:example:loa:2fa": MfaMethod.TOTP},
++)
++
++
++class SigningKeys:
++    def __init__(self, kid: str):
++        self.kid = kid
++        self.private = RSAKey.generate_key(2048, auto_kid=False)
++
++    def public_jwk(self) -> dict[str, object]:
++        return self.private.as_dict(
++            private=False,
++            kid=self.kid,
++            alg="RS256",
++            use="sig",
++            key_ops=["verify"],
++        )
++
++
++def valid_claims() -> dict[str, object]:
++    return {
++        "iss": ISSUER,
++        "sub": "Opaque-Subject-CaseSensitive",
++        "aud": CLIENT_ID,
++        "iat": NOW_TS - 60,
++        "exp": NOW_TS + 600,
++        "auth_time": NOW_TS - 120,
++        "nonce": NONCE,
++        "acr": "urn:example:loa:2fa",
++    }
++
++
++def make_id_token(key: SigningKeys, claims: dict[str, object] | None = None) -> str:
++    return jwt.encode(
++        {"alg": "RS256", "kid": key.kid, "typ": "JWT"},
++        claims or valid_claims(),
++        key.private,
++        algorithms=["RS256"],
++    )
++
++
++def make_handler(jwks: dict[str, object], *, metadata_issuer: str = ISSUER):
++    discovery_path = "/realms/vdr/.well-known/openid-configuration"
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if request.url.path == discovery_path:
++            return httpx.Response(
++                200,
++                json={
++                    "issuer": metadata_issuer,
++                    "jwks_uri": f"{ISSUER}/protocol/openid-connect/certs",
++                    "id_token_signing_alg_values_supported": ["RS256"],
++                },
++            )
++        if request.url.path == "/realms/vdr/protocol/openid-connect/certs":
++            return httpx.Response(200, json=jwks)
++        return httpx.Response(404)
++
++    return handler
++
++
++def run_verification(handler, token: str):
++    async def run():
++        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
++            verifier = OidcIdTokenVerifier(policy=POLICY, http_client=client)
++            return await verifier.verify(token, expected_nonce=NONCE, now=NOW)
++
++    return asyncio.run(run())
++
++
++def test_verifies_signature_from_configured_issuer_jwks_then_normalizes() -> None:
++    key = SigningKeys("key-1")
++    token = make_id_token(key)
++    handler = make_handler({"keys": [key.public_jwk()]})
++
++    identity = run_verification(handler, token)
++
++    assert identity.key.issuer == ISSUER
++    assert identity.key.subject == "Opaque-Subject-CaseSensitive"
++    assert identity.mfa.verified is True
++    assert identity.mfa.method is MfaMethod.TOTP
++
++
++def test_rejects_tampered_signature() -> None:
++    key = SigningKeys("key-1")
++    token = make_id_token(key)
++    header, payload, signature = token.split(".")
++    signature_bytes = bytearray(base64.urlsafe_b64decode(signature + "=="))
++    signature_bytes[0] ^= 0x01
++    tampered = ".".join(
++        [
++            header,
++            payload,
++            base64.urlsafe_b64encode(bytes(signature_bytes)).rstrip(b"=").decode(),
++        ]
++    )
++
++    with pytest.raises(OidcTokenVerificationError) as error:
++        run_verification(make_handler({"keys": [key.public_jwk()]}), tampered)
++
++    assert error.value.reason_code == "id_token_signature_invalid"
++
++
++def test_rejects_hmac_algorithm_even_with_valid_hmac_signature() -> None:
++    key = SigningKeys("key-1")
++    token = jwt.encode(
++        {"alg": "HS256", "kid": "key-1"},
++        valid_claims(),
++        OctKey.import_key("not-an-idp-signing-key"),
++        algorithms=["HS256"],
++    )
++
++    with pytest.raises(OidcTokenVerificationError) as error:
++        run_verification(make_handler({"keys": [key.public_jwk()]}), token)
++
++    assert error.value.reason_code == "id_token_signature_invalid"
++
++
++@pytest.mark.parametrize(
++    ("change", "expected_reason"),
++    [
++        (lambda claims: claims.update(aud="other-client"), "audience_mismatch"),
++        (lambda claims: claims.update(nonce="wrong"), "nonce_mismatch"),
++        (
++            lambda claims: claims.update(exp=NOW_TS - 120, iat=NOW_TS - 360),
++            "token_expired",
++        ),
++    ],
++)
++def test_rejects_wrong_audience_nonce_and_expired_claims(change, expected_reason: str) -> None:
++    key = SigningKeys("key-1")
++    claims = valid_claims()
++    change(claims)
++
++    with pytest.raises(OidcTokenVerificationError) as error:
++        run_verification(
++            make_handler({"keys": [key.public_jwk()]}),
++            make_id_token(key, claims),
++        )
++
++    assert error.value.reason_code == expected_reason
++
++
++def test_rejects_discovery_document_for_different_issuer() -> None:
++    key = SigningKeys("key-1")
++
++    with pytest.raises(OidcTokenVerificationError) as error:
++        run_verification(
++            make_handler(
++                {"keys": [key.public_jwk()]},
++                metadata_issuer="https://attacker.example.test/realms/vdr",
++            ),
++            make_id_token(key),
++        )
++
++    assert error.value.reason_code == "discovery_issuer_mismatch"
++
++
++def test_unknown_kid_refreshes_configured_jwks_once_for_key_rotation() -> None:
++    old_key = SigningKeys("old-key")
++    new_key = SigningKeys("new-key")
++    jwks_requests = 0
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        nonlocal jwks_requests
++        if request.url.path == "/realms/vdr/.well-known/openid-configuration":
++            return httpx.Response(
++                200,
++                json={
++                    "issuer": ISSUER,
++                    "jwks_uri": f"{ISSUER}/protocol/openid-connect/certs",
++                    "id_token_signing_alg_values_supported": ["RS256"],
++                },
++            )
++        if request.url.path == "/realms/vdr/protocol/openid-connect/certs":
++            jwks_requests += 1
++            keys = [old_key.public_jwk()] if jwks_requests == 1 else [new_key.public_jwk()]
++            return httpx.Response(200, json={"keys": keys})
++        return httpx.Response(404)
++
++    identity = run_verification(handler, make_id_token(new_key))
++
++    assert identity.key.subject == "Opaque-Subject-CaseSensitive"
++    assert jwks_requests == 2
++
++
++def test_rejects_jwks_origin_outside_configured_issuer_origin() -> None:
++    key = SigningKeys("key-1")
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if request.url.path == "/realms/vdr/.well-known/openid-configuration":
++            return httpx.Response(
++                200,
++                json={
++                    "issuer": ISSUER,
++                    "jwks_uri": "https://untrusted.example.test/keys",
++                    "id_token_signing_alg_values_supported": ["RS256"],
++                },
++            )
++        return httpx.Response(200, json={"keys": [key.public_jwk()]})
++
++    with pytest.raises(OidcTokenVerificationError) as error:
++        run_verification(handler, make_id_token(key))
++
++    assert error.value.reason_code == "jwks_origin_not_trusted"
++
++
++def test_rejects_private_key_material_in_remote_jwks() -> None:
++    key = SigningKeys("key-1")
++    leaked_jwk = key.private.as_dict(
++        private=True,
++        kid=key.kid,
++        alg="RS256",
++        use="sig",
++    )
++
++    with pytest.raises(OidcTokenVerificationError) as error:
++        run_verification(make_handler({"keys": [leaked_jwk]}), make_id_token(key))
++
++    assert error.value.reason_code == "private_key_material_in_jwks"
++
++
++def test_unknown_kid_refresh_is_rate_limited() -> None:
++    published_key = SigningKeys("published-key")
++    unknown_one = SigningKeys("unknown-one")
++    unknown_two = SigningKeys("unknown-two")
++    requests = {"discovery": 0, "jwks": 0}
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if request.url.path == "/realms/vdr/.well-known/openid-configuration":
++            requests["discovery"] += 1
++            return httpx.Response(
++                200,
++                json={
++                    "issuer": ISSUER,
++                    "jwks_uri": f"{ISSUER}/protocol/openid-connect/certs",
++                    "id_token_signing_alg_values_supported": ["RS256"],
++                },
++            )
++        requests["jwks"] += 1
++        return httpx.Response(200, json={"keys": [published_key.public_jwk()]})
++
++    async def run_twice():
++        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
++            verifier = OidcIdTokenVerifier(policy=POLICY, http_client=client)
++            for key in (unknown_one, unknown_two):
++                with pytest.raises(OidcTokenVerificationError):
++                    await verifier.verify(make_id_token(key), expected_nonce=NONCE, now=NOW)
++
++    asyncio.run(run_twice())
++
++    # Initial load plus one refresh for the first unknown kid; the next
++    # attacker-controlled kid is denied from cache during the cooldown.
++    assert requests == {"discovery": 2, "jwks": 2}
++
++
++def test_cached_jwks_are_reused_between_verifications() -> None:
++    key = SigningKeys("key-1")
++    counts = {"discovery": 0, "jwks": 0}
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if request.url.path == "/realms/vdr/.well-known/openid-configuration":
++            counts["discovery"] += 1
++            return httpx.Response(
++                200,
++                json={
++                    "issuer": ISSUER,
++                    "jwks_uri": f"{ISSUER}/protocol/openid-connect/certs",
++                    "id_token_signing_alg_values_supported": ["RS256"],
++                },
++            )
++        counts["jwks"] += 1
++        return httpx.Response(200, json={"keys": [key.public_jwk()]})
++
++    async def run_twice():
++        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
++            verifier = OidcIdTokenVerifier(policy=POLICY, http_client=client)
++            first = await verifier.verify(make_id_token(key), expected_nonce=NONCE, now=NOW)
++            second = await verifier.verify(make_id_token(key), expected_nonce=NONCE, now=NOW)
++            return first, second
++
++    first, second = asyncio.run(run_twice())
++
++    assert first.key.subject == second.key.subject
++    assert counts == {"discovery": 1, "jwks": 1}
