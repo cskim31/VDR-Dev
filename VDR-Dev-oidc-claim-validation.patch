@@ -1,0 +1,359 @@
+diff --git a/services/api/app/modules/identity/README.md b/services/api/app/modules/identity/README.md
+index 7554de1..b4dab32 100644
+--- a/services/api/app/modules/identity/README.md
++++ b/services/api/app/modules/identity/README.md
+@@ -1,5 +1,18 @@
+ # identity module
+ 
+-Resolve authenticated principal and organization context. Provider and session strategy are not selected. Do not trust tenant identifiers supplied by the client.
++Resolve a validated external identity to a stable internal principal. Provider-specific token fields and provider SDKs must not enter VDR authorization policy.
+ 
+-**Status:** design placeholder; no executable implementation.
++## Implemented scaffolding
++
++- Provider-neutral identity and MFA evidence contracts.
++- PostgreSQL lookup of exact `(issuer, subject)` links; email matching and automatic provisioning are not used.
++- A strict claim normalizer that checks issuer, audience/authorized party, time bounds, nonce, subject, authentication time, and an explicitly configured `acr`-to-MFA mapping.
++
++The claim normalizer is **not** a JWT/JWS verifier. Call it only after a vetted OIDC library has verified the ID-token signature using trusted issuer/JWKS configuration. It intentionally does not accept generic `amr` or email as MFA or identity evidence.
++
++## Not implemented or approved
++
++- OIDC discovery/JWKS retrieval, signature verification, authorization-code exchange, callback/state handling, concrete provider adapter, MFA claim mapping, login routes, sessions, `/api/me`, or protected VDR routes.
++- Production identity-provider selection or production authentication approval.
++
++Unknown external identities must continue to fail closed. Account linking/enrollment must be an explicit, separately authorized workflow; it must not match by email.
+diff --git a/services/api/app/modules/identity/oidc_validation.py b/services/api/app/modules/identity/oidc_validation.py
+new file mode 100644
+index 0000000..45b3c84
+--- /dev/null
++++ b/services/api/app/modules/identity/oidc_validation.py
+@@ -0,0 +1,162 @@
++"""Strict normalization of already-verified OIDC ID-token claims.
++
++This module is deliberately not a JWT/JWS verifier and does not perform
++Discovery, JWKS retrieval, authorization-code exchange, or callback handling.
++Call it only after a vetted OIDC library has verified the signature against the
++configured issuer's keys. It then enforces this application's exact issuer,
++audience, time, nonce, subject, authentication-time, and explicitly configured
++MFA-context policy before emitting provider-neutral identity evidence.
++
++Do not treat generic ``amr`` values, email, or an unverified decoded JWT as
++proof of identity or MFA. No HTTP route or session is created here.
++"""
++
++from __future__ import annotations
++
++import math
++from collections.abc import Mapping
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from types import MappingProxyType
++
++from .contracts import (
++    ExternalIdentityKey,
++    MfaEvidence,
++    MfaMethod,
++    ValidatedExternalIdentity,
++)
++
++
++class OidcValidationError(ValueError):
++    """Non-sensitive validation failure for a verified OIDC claims mapping."""
++
++    def __init__(self, reason_code: str) -> None:
++        super().__init__(reason_code)
++        self.reason_code = reason_code
++
++
++@dataclass(frozen=True, slots=True)
++class OidcValidationPolicy:
++    """Relying-party expectations and explicit MFA assurance mapping.
++
++    ``accepted_mfa_acr`` must be populated from the selected provider's
++    documentation and configuration. A generic ``amr`` claim is intentionally
++    not accepted as a substitute. These settings are adapter configuration,
++    not VDR authorization policy.
++    """
++
++    issuer: str
++    client_id: str
++    accepted_mfa_acr: Mapping[str, MfaMethod]
++    clock_skew_seconds: int = 60
++
++    def __post_init__(self) -> None:
++        if not self.issuer or self.issuer.strip() != self.issuer:
++            raise ValueError("issuer must be the exact non-empty configured issuer")
++        if not self.client_id or self.client_id.strip() != self.client_id:
++            raise ValueError("client_id must be non-empty")
++        if not 0 <= self.clock_skew_seconds <= 300:
++            raise ValueError("clock skew must be between 0 and 300 seconds")
++
++        mapping = dict(self.accepted_mfa_acr)
++        if not mapping or any(not key or key.strip() != key for key in mapping):
++            raise ValueError("explicit non-empty MFA acr mappings are required")
++        if any(not isinstance(method, MfaMethod) for method in mapping.values()):
++            raise ValueError("MFA acr mappings must use normalized MfaMethod values")
++        object.__setattr__(self, "accepted_mfa_acr", MappingProxyType(mapping))
++
++
++def normalize_verified_id_token_claims(
++    claims: Mapping[str, object],
++    *,
++    expected_nonce: str,
++    policy: OidcValidationPolicy,
++    now: datetime | None = None,
++) -> ValidatedExternalIdentity:
++    """Normalize claims only after signature verification by a vetted OIDC lib.
++
++    Enforces exact issuer, audience (and ``azp`` where relevant), expiry,
++    not-before/issued-at bounds, exact nonce, opaque subject, authentication
++    time, and an exact configured ``acr`` MFA value. It never reads email or
++    generic ``amr`` values. This function does not establish that ``claims``
++    came from a valid signature; that is the caller's responsibility.
++    """
++    current_time = now or datetime.now(timezone.utc)
++    if current_time.tzinfo is None or current_time.utcoffset() is None:
++        raise ValueError("now must be timezone-aware")
++    if not expected_nonce:
++        raise ValueError("expected_nonce must be non-empty")
++
++    if claims.get("iss") != policy.issuer:
++        raise OidcValidationError("issuer_mismatch")
++
++    audience = _audiences(claims.get("aud"))
++    if policy.client_id not in audience:
++        raise OidcValidationError("audience_mismatch")
++    authorized_party = claims.get("azp")
++    if len(audience) > 1 and authorized_party != policy.client_id:
++        raise OidcValidationError("authorized_party_mismatch")
++    if authorized_party is not None and authorized_party != policy.client_id:
++        raise OidcValidationError("authorized_party_mismatch")
++
++    now_timestamp = current_time.timestamp()
++    skew = policy.clock_skew_seconds
++    issued_at = _numeric_date(claims.get("iat"), "invalid_issued_at")
++    expires_at = _numeric_date(claims.get("exp"), "invalid_expiration")
++    if expires_at <= issued_at:
++        raise OidcValidationError("invalid_token_time_range")
++    if now_timestamp > expires_at + skew:
++        raise OidcValidationError("token_expired")
++    if issued_at > now_timestamp + skew:
++        raise OidcValidationError("issued_at_in_future")
++
++    not_before = claims.get("nbf")
++    if not_before is not None and _numeric_date(not_before, "invalid_not_before") > now_timestamp + skew:
++        raise OidcValidationError("token_not_yet_valid")
++
++    if claims.get("nonce") != expected_nonce:
++        raise OidcValidationError("nonce_mismatch")
++
++    subject = claims.get("sub")
++    if not isinstance(subject, str) or not subject or subject.strip() != subject:
++        raise OidcValidationError("invalid_subject")
++
++    auth_time = _numeric_date(claims.get("auth_time"), "invalid_authentication_time")
++    if auth_time > issued_at + skew or auth_time > now_timestamp + skew:
++        raise OidcValidationError("authentication_time_in_future")
++
++    acr = claims.get("acr")
++    if not isinstance(acr, str) or acr not in policy.accepted_mfa_acr:
++        raise OidcValidationError("mfa_assurance_not_accepted")
++
++    try:
++        key = ExternalIdentityKey(issuer=policy.issuer, subject=subject)
++    except ValueError as error:
++        raise OidcValidationError("invalid_identity_key") from error
++
++    return ValidatedExternalIdentity(
++        key=key,
++        authenticated_at=datetime.fromtimestamp(auth_time, tz=timezone.utc),
++        mfa=MfaEvidence(verified=True, method=policy.accepted_mfa_acr[acr]),
++    )
++
++
++def _audiences(value: object) -> tuple[str, ...]:
++    if isinstance(value, str) and value:
++        return (value,)
++    if (
++        isinstance(value, (list, tuple))
++        and value
++        and all(isinstance(item, str) and item for item in value)
++    ):
++        return tuple(value)
++    raise OidcValidationError("invalid_audience")
++
++
++def _numeric_date(value: object, reason_code: str) -> float:
++    if isinstance(value, bool) or not isinstance(value, (int, float)):
++        raise OidcValidationError(reason_code)
++    result = float(value)
++    if not math.isfinite(result):
++        raise OidcValidationError(reason_code)
++    return result
+diff --git a/services/api/tests/test_oidc_validation.py b/services/api/tests/test_oidc_validation.py
+new file mode 100644
+index 0000000..49ce557
+--- /dev/null
++++ b/services/api/tests/test_oidc_validation.py
+@@ -0,0 +1,160 @@
++from datetime import datetime, timezone
++
++import pytest
++
++from services.api.app.modules.identity.contracts import MfaMethod
++from services.api.app.modules.identity.oidc_validation import (
++    OidcValidationError,
++    OidcValidationPolicy,
++    normalize_verified_id_token_claims,
++)
++
++
++NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
++NOW_TS = NOW.timestamp()
++NONCE = "callback-nonce-from-server-session"
++POLICY = OidcValidationPolicy(
++    issuer="https://idp.example.test/realms/vdr",
++    client_id="vdr-web-client",
++    accepted_mfa_acr={
++        "urn:example:loa:2fa": MfaMethod.TOTP,
++        "urn:example:loa:webauthn": MfaMethod.WEBAUTHN,
++    },
++)
++
++
++def valid_claims() -> dict[str, object]:
++    return {
++        "iss": POLICY.issuer,
++        "sub": "Opaque-Case-Sensitive-Subject",
++        "aud": POLICY.client_id,
++        "iat": NOW_TS - 60,
++        "exp": NOW_TS + 600,
++        "auth_time": NOW_TS - 120,
++        "nonce": NONCE,
++        "acr": "urn:example:loa:2fa",
++        # These must not influence identity resolution or MFA normalization.
++        "email": "untrusted@example.test",
++        "amr": ["pwd", "otp"],
++    }
++
++
++def test_normalizes_only_exact_issuer_subject_and_configured_mfa_acr() -> None:
++    identity = normalize_verified_id_token_claims(
++        valid_claims(), expected_nonce=NONCE, policy=POLICY, now=NOW
++    )
++
++    assert identity.key.issuer == POLICY.issuer
++    assert identity.key.subject == "Opaque-Case-Sensitive-Subject"
++    assert identity.authenticated_at == datetime.fromtimestamp(
++        NOW_TS - 120, tz=timezone.utc
++    )
++    assert identity.mfa.verified is True
++    assert identity.mfa.method is MfaMethod.TOTP
++    assert not hasattr(identity, "email")
++
++
++def test_maps_provider_configured_webauthn_acr_to_normalized_method() -> None:
++    claims = valid_claims()
++    claims["acr"] = "urn:example:loa:webauthn"
++
++    identity = normalize_verified_id_token_claims(
++        claims, expected_nonce=NONCE, policy=POLICY, now=NOW
++    )
++
++    assert identity.mfa.method is MfaMethod.WEBAUTHN
++
++
++@pytest.mark.parametrize(
++    ("change", "reason"),
++    [
++        (lambda claims: claims.update(iss="https://other.example.test"), "issuer_mismatch"),
++        (lambda claims: claims.update(aud="another-client"), "audience_mismatch"),
++        (lambda claims: claims.update(nonce="wrong-nonce"), "nonce_mismatch"),
++        (lambda claims: claims.update(sub="  "), "invalid_subject"),
++        (lambda claims: claims.update(acr="unknown-assurance"), "mfa_assurance_not_accepted"),
++        (lambda claims: claims.pop("auth_time"), "invalid_authentication_time"),
++        (
++            lambda claims: claims.update(iat=NOW_TS - 360, exp=NOW_TS - 120),
++            "token_expired",
++        ),
++        (lambda claims: claims.update(iat=NOW_TS + 120), "issued_at_in_future"),
++        (lambda claims: claims.update(nbf=NOW_TS + 120), "token_not_yet_valid"),
++    ],
++)
++def test_rejects_invalid_claims_closed(
++    change, reason: str
++) -> None:
++    claims = valid_claims()
++    change(claims)
++
++    with pytest.raises(OidcValidationError) as error:
++        normalize_verified_id_token_claims(
++            claims, expected_nonce=NONCE, policy=POLICY, now=NOW
++        )
++
++    assert error.value.reason_code == reason
++
++
++def test_requires_authorized_party_for_multiple_audiences() -> None:
++    claims = valid_claims()
++    claims["aud"] = [POLICY.client_id, "another-audience"]
++
++    with pytest.raises(OidcValidationError) as error:
++        normalize_verified_id_token_claims(
++            claims, expected_nonce=NONCE, policy=POLICY, now=NOW
++        )
++
++    assert error.value.reason_code == "authorized_party_mismatch"
++
++    claims["azp"] = POLICY.client_id
++    identity = normalize_verified_id_token_claims(
++        claims, expected_nonce=NONCE, policy=POLICY, now=NOW
++    )
++    assert identity.key.subject == "Opaque-Case-Sensitive-Subject"
++
++
++def test_does_not_accept_generic_amr_as_mfa_evidence() -> None:
++    claims = valid_claims()
++    claims.pop("acr")
++    claims["amr"] = ["pwd", "otp"]
++
++    with pytest.raises(OidcValidationError) as error:
++        normalize_verified_id_token_claims(
++            claims, expected_nonce=NONCE, policy=POLICY, now=NOW
++        )
++
++    assert error.value.reason_code == "mfa_assurance_not_accepted"
++
++
++def test_policy_requires_explicit_mfa_mapping_and_freezes_it() -> None:
++    with pytest.raises(ValueError, match="explicit non-empty MFA acr mappings"):
++        OidcValidationPolicy(
++            issuer=POLICY.issuer,
++            client_id=POLICY.client_id,
++            accepted_mfa_acr={},
++        )
++
++    configured = {"urn:example:loa:2fa": MfaMethod.TOTP}
++    policy = OidcValidationPolicy(
++        issuer=POLICY.issuer,
++        client_id=POLICY.client_id,
++        accepted_mfa_acr=configured,
++    )
++    configured["urn:example:loa:2fa"] = MfaMethod.OTHER
++    assert policy.accepted_mfa_acr["urn:example:loa:2fa"] is MfaMethod.TOTP
++
++
++def test_requires_explicit_nonce_and_timezone_aware_clock() -> None:
++    with pytest.raises(ValueError, match="expected_nonce"):
++        normalize_verified_id_token_claims(
++            valid_claims(), expected_nonce="", policy=POLICY, now=NOW
++        )
++
++    with pytest.raises(ValueError, match="timezone-aware"):
++        normalize_verified_id_token_claims(
++            valid_claims(),
++            expected_nonce=NONCE,
++            policy=POLICY,
++            now=datetime(2026, 11, 10, 12, 0),
++        )
