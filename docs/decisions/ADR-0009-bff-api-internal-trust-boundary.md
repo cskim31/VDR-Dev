@@ -1,6 +1,6 @@
 # ADR-0009: BFF–API internal identity trust boundary
 
-- Status: Accepted for the internal service-authentication pattern; endpoint contract remains provisional
+- Status: Accepted for the internal service-authentication pattern and file-backed Compose secret; endpoint contract remains provisional
 - Date: 2026-11-10
 - Decision owners: VDR project
 - Related: ADR-0003 (OpenAPI contract), ADR-0005 (identity/session proposal), ADR-0008 (on-prem delivery boundary)
@@ -23,10 +23,10 @@ The pre-auth cookie bootstrap now exists, but there is no OIDC start/callback ro
 ### BFF service authentication
 
 1. Identity endpoints require `Authorization: Bearer <service-secret>` in addition to private-network reachability.
-2. Generate at least 32 random bytes for the secret. Inject it at runtime from deployment secret management (for local Compose, a restricted, untracked secret file or equivalent). Never commit it, place it in the database DSN, return it to a browser, or log it.
+2. Generate exactly 32 random bytes and encode them as canonical unpadded base64url (43 characters). Store the one-line token in a host file outside the repository, restrict its permissions, and mount it read-only into both containers as the Compose secret `vdr_bff_shared_secret` at `/run/secrets/vdr_bff_shared_secret`. `VDR_BFF_SHARED_SECRET_FILE` may override that in-container path. Never commit the token or host source path, place the token in the database DSN, return it to a browser, or log it.
 3. The BFF and API compare the configured secret using a constant-time comparison. Missing or invalid configuration fails closed; identity routes return a generic 401/503 without revealing which credential check failed.
 4. This credential authenticates the BFF service only. It is not an end-user session, MFA proof, authorization grant, or substitute for the browser-binding check.
-5. The BFF service secret is independent of PostgreSQL credentials and the AES-GCM OIDC transaction key ring. Rotation and deployment procedures must be documented before production use.
+5. The BFF service secret is independent of PostgreSQL credentials and the AES-GCM OIDC transaction key ring. For the initial single-host setup, rotate by replacing the protected source file and restarting both services together; zero-downtime multi-key overlap is not implemented and must be designed before a multi-instance production rollout.
 6. Request/response logging and tracing must redact the authorization header, `browser_binding`, authorization `code`, `state`, and all OIDC tokens/secrets.
 
 ### Proposed internal request contract (not implemented by this ADR)
@@ -65,7 +65,7 @@ All routes below are private API routes, not public browser endpoints. They requ
 
 ## Follow-up gates before endpoint implementation
 
-1. Choose the deployment secret-file/secret-manager mechanism and rotation procedure.
+1. Add the application Compose deployment wiring and verify that only the BFF/API containers receive the read-only secret mount; keep its host source path outside Git.
 2. Confirm the private container-network topology and ensure API, database, and storage ports are not published.
 3. Decide the callback/session hand-off in a separate ADR; preserve provider neutrality and fail-closed identity resolution.
 4. Select and document a provider only in a later, explicitly approved phase.
