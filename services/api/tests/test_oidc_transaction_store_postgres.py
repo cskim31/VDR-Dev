@@ -66,7 +66,12 @@ def _test_schema():
         )
         with connect() as connection:
             for migration_file in migrations:
-                for statement in migration_file.read_text().split(";"):
+                migration = "\n".join(
+                    line
+                    for line in migration_file.read_text().splitlines()
+                    if not line.lstrip().startswith("--")
+                )
+                for statement in migration.split(";"):
                     statement = statement.strip()
                     if not statement or statement.upper() in {"BEGIN", "COMMIT"}:
                         continue
